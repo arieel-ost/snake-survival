@@ -1,0 +1,28 @@
+.app-shell {
+  width: 100%;
+}
+
+.mode-switch {
+  width: min(1100px, 100%);
+  margin: 0 auto 0.9rem;
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.mode-switch button {
+  min-height: 2.35rem;
+  padding: 0 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: rgba(6, 13, 28, 0.76);
+  color: #d9edf7;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-switch button.active {
+  border-color: rgba(122, 244, 255, 0.75);
+  background: #14364a;
+  color: #ffffff;
+}

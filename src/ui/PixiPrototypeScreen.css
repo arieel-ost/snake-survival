@@ -1,0 +1,199 @@
+.pixi-prototype {
+  width: min(1100px, 100%);
+  margin: 0 auto;
+  color: #f6fbff;
+}
+
+.pixi-stage-panel {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.pixi-stage-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.pixi-stage-header h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.5vw, 2.2rem);
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.pixi-stage-header p,
+.pixi-controls {
+  margin: 0.35rem 0 0;
+  color: #aebec6;
+  line-height: 1.45;
+}
+
+.pixi-stage-header button {
+  min-width: 7rem;
+  min-height: 2.5rem;
+  border: 1px solid rgba(180, 210, 215, 0.34);
+  border-radius: 6px;
+  background: #16232b;
+  color: #edf5f6;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pixi-stage-header button:hover {
+  background: #1d3039;
+}
+
+.pixi-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid rgba(180, 210, 215, 0.16);
+  border-radius: 6px;
+  background: #0c1116;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+}
+
+.pixi-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pixi-hud {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 0.45rem;
+}
+
+.pixi-hud span {
+  min-height: 2rem;
+  display: grid;
+  place-items: center;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+  background: rgba(13, 20, 26, 0.82);
+  color: #e9f0f1;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pickup-legend {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.pickup-legend span {
+  min-height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+  background: rgba(13, 20, 26, 0.56);
+  color: #d5e2e4;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.pickup-mark {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  position: relative;
+  display: inline-block;
+  border: 2px solid #f7fff0;
+  border-radius: 50%;
+}
+
+.pickup-mark.food {
+  background: #88d36d;
+}
+
+.pickup-mark.food::before,
+.pickup-mark.food::after {
+  content: "";
+  position: absolute;
+  background: #173018;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.pickup-mark.food::before {
+  width: 0.55rem;
+  height: 0.16rem;
+}
+
+.pickup-mark.food::after {
+  width: 0.16rem;
+  height: 0.55rem;
+}
+
+.pickup-mark.weapon {
+  background: #9b7bff;
+}
+
+.pickup-mark.weapon::before {
+  content: "";
+  position: absolute;
+  width: 0.7rem;
+  height: 0.18rem;
+  left: 0.1rem;
+  top: 0.45rem;
+  background: #f7fff0;
+  transform: rotate(-28deg);
+}
+
+.pickup-mark.shield {
+  background: #72d7ff;
+  border-radius: 45% 45% 55% 55%;
+}
+
+.pickup-mark.fire {
+  background: #ffcf5e;
+}
+
+.pickup-mark.fire::before {
+  content: "";
+  position: absolute;
+  left: 0.3rem;
+  top: 0.08rem;
+  width: 0.42rem;
+  height: 0.75rem;
+  background: #2b210b;
+  clip-path: polygon(40% 0, 100% 45%, 62% 45%, 82% 100%, 0 38%, 38% 38%);
+}
+
+.pixi-controls {
+  margin-top: 0.7rem;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .pixi-stage-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pixi-stage-header button {
+    width: 100%;
+  }
+
+  .pixi-hud {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pickup-legend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
