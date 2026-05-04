@@ -79,6 +79,45 @@ test('keeps snake body segments following at stable spacing', () => {
   assert.ok(firstDistance < 32);
 });
 
+test('eases snake speed toward the requested throttle', () => {
+  const world = createWorld(24, { spawnInitialThreats: false });
+  world.players[0].speed = 0;
+
+  step(world, { throttle: 1 });
+  const afterOneStep = world.players[0].speed;
+
+  assert.ok(afterOneStep > 0);
+  assert.ok(afterOneStep < world.config.snakeSpeed);
+
+  for (let i = 0; i < 20; i++) {
+    step(world, { throttle: 1 });
+  }
+
+  assert.ok(world.players[0].speed > world.config.snakeSpeed * 0.9);
+});
+
+test('braking decelerates faster than releasing to crawl', () => {
+  const coastWorld = createWorld(25, { spawnInitialThreats: false });
+  const brakeWorld = createWorld(25, { spawnInitialThreats: false });
+  coastWorld.players[0].speed = coastWorld.config.snakeSpeed;
+  brakeWorld.players[0].speed = brakeWorld.config.snakeSpeed;
+
+  step(coastWorld, { throttle: 0.32 });
+  step(brakeWorld, { throttle: 0 });
+
+  assert.ok(brakeWorld.players[0].speed < coastWorld.players[0].speed);
+});
+
+test('analog turn settles near the desired direction without full-rate twitching', () => {
+  const world = createWorld(26, { spawnInitialThreats: false });
+  world.players[0].angle = -1.35;
+
+  step(world, { turn: -0.2, throttle: 0.32 });
+
+  assert.ok(world.players[0].angle < -1.35);
+  assert.ok(world.players[0].angle > -1.45);
+});
+
 test('circle formation smoothly gathers body segments around the core', () => {
   const world = createWorld(22, { spawnInitialThreats: false });
 
@@ -105,6 +144,21 @@ test('front arc formation places most body segments ahead of the core', () => {
 
   assert.ok(aheadCount >= Math.ceil(world.players[0].body.length * 0.75));
   assert.ok(world.players[0].formationMode === 'frontArc');
+});
+
+test('formation transitions preserve readable segment spacing', () => {
+  const world = createWorld(27, { spawnInitialThreats: false });
+
+  for (let i = 0; i < 30; i++) {
+    step(world, { throttle: 0.32, formation: 'circle' });
+  }
+
+  const body = world.players[0].body;
+  for (let index = 1; index < body.length; index++) {
+    const gap = Math.hypot(body[index - 1].x - body[index].x, body[index - 1].y - body[index].y);
+    assert.ok(gap > world.config.segmentSpacing * 0.45);
+    assert.ok(gap < world.config.segmentSpacing * 2.4);
+  }
 });
 
 test('collecting a pickup increases score and snake length', () => {

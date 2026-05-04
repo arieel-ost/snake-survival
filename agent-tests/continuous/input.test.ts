@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeDirectionalPlayerInput } from '../../src/game/input/directController.ts';
 
-test('maps right/up/down directional keys to turn decisions from current angle', () => {
+test('maps directional keys to analog turn decisions from current angle', () => {
   assert.deepEqual(makeDirectionalPlayerInput(['KeyD'], 0), {
     playerId: 'p1',
     turn: 0,
@@ -13,15 +13,17 @@ test('maps right/up/down directional keys to turn decisions from current angle',
 
   assert.equal(makeDirectionalPlayerInput(['KeyW'], 0).turn, -1);
   assert.equal(makeDirectionalPlayerInput(['KeyS'], 0).turn, 1);
+  assert.ok(makeDirectionalPlayerInput(['KeyW'], -1.35).turn < 0);
+  assert.ok(makeDirectionalPlayerInput(['KeyW'], -1.35).turn > -0.35);
 });
 
-test('uses space for braking instead of stealing down movement', () => {
+test('uses space as a true brake instead of stealing down movement', () => {
   assert.equal(makeDirectionalPlayerInput(['KeyS'], 0).throttle, 1);
-  assert.equal(makeDirectionalPlayerInput(['Space'], 0).throttle, 0.25);
+  assert.equal(makeDirectionalPlayerInput(['Space'], 0).throttle, 0);
 });
 
-test('does not keep pushing forward when no direction is held', () => {
-  assert.equal(makeDirectionalPlayerInput([], 0).throttle, 0);
+test('keeps a low crawl when no direction is held', () => {
+  assert.equal(makeDirectionalPlayerInput([], 0).throttle, 0.32);
   assert.equal(makeDirectionalPlayerInput([], 0).turn, 0);
 });
 

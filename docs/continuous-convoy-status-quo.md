@@ -85,11 +85,12 @@ The run director keeps spawning enemies and pickups ahead of the convoy, with a 
 
 ## Current Controls
 
-- WASD or arrows: move toward that screen direction.
-- Space: brake.
+- WASD or arrows: steer toward that screen direction.
+- Release movement: low forward crawl.
+- Space: true brake.
 - Shift: dash.
 
-The direct movement model feels better than tank-style steering for the current camera and game fantasy.
+The current movement model steers toward screen directions but keeps worm-like momentum through analog turn strength, speed easing, and a low crawl when input is released.
 
 ## Agentic / Headless Support
 

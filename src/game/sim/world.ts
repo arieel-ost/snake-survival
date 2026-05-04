@@ -17,6 +17,11 @@ import type {
 } from './types.ts';
 
 const BUFF_DURATION_MS = 5000;
+const PLAYER_ACCELERATION = 420;
+const PLAYER_DECELERATION = 560;
+const PLAYER_BRAKE_DECELERATION = 920;
+const FORMATION_MIN_SPACING = 0.55;
+const FORMATION_MAX_SPACING = 2.35;
 
 const WEAPON_SPECS = {
   pea: {
@@ -214,7 +219,7 @@ export function createWorld(seed: number, configOverrides: Partial<WorldConfig> 
       id: 'p1',
       head,
       angle: 0,
-      speed: config.snakeSpeed,
+      speed: 0,
       radius: 10,
       formationMode: 'follow',
       body: makeInitialBody(head.x, head.y, config.segmentSpacing),
@@ -319,6 +324,29 @@ function applyFormation(world: World, player: SnakePlayer, formation: FormationM
   }
 }
 
+function preserveFormationSpacing(player: SnakePlayer, spacing: number) {
+  const minGap = spacing * FORMATION_MIN_SPACING;
+  const maxGap = spacing * FORMATION_MAX_SPACING;
+
+  for (let index = 1; index < player.body.length; index++) {
+    const leader = player.body[index - 1];
+    const segment = player.body[index];
+    const gap = distance(leader, segment);
+    if (gap === 0) {
+      segment.x = leader.x - spacing;
+      segment.y = leader.y;
+      continue;
+    }
+
+    if (gap > maxGap || gap < minGap) {
+      const targetGap = clamp(gap, minGap, maxGap);
+      const scale = targetGap / gap;
+      segment.x = leader.x + (segment.x - leader.x) * scale;
+      segment.y = leader.y + (segment.y - leader.y) * scale;
+    }
+  }
+}
+
 function growBody(player: SnakePlayer) {
   const tail = player.body[player.body.length - 1];
   player.body.push({ ...tail, weapon: null });
@@ -331,15 +359,26 @@ function stepPlayers(world: World, inputs: PlayerInput[], dt: number) {
     const throttle = clamp(input.throttle, 0, 1);
     const dashMultiplier = input.ability === 'dash' ? 1.45 : 1;
     const formation = input.formation ?? 'follow';
+    const targetSpeed = world.config.snakeSpeed * throttle * dashMultiplier;
+    const speedDelta = targetSpeed - player.speed;
+    const speedRate = targetSpeed === 0
+      ? PLAYER_BRAKE_DECELERATION
+      : speedDelta > 0
+        ? PLAYER_ACCELERATION
+        : PLAYER_DECELERATION;
+    const speedStep = Math.min(Math.abs(speedDelta), speedRate * dt);
     player.formationMode = formation;
-    player.angle += input.turn * world.config.snakeTurnRate * dt;
-    player.speed = world.config.snakeSpeed * throttle * dashMultiplier;
+    player.angle += clamp(input.turn, -1, 1) * world.config.snakeTurnRate * dt;
+    player.speed += Math.sign(speedDelta) * speedStep;
     player.head.x += Math.cos(player.angle) * player.speed * dt;
     player.head.y += Math.sin(player.angle) * player.speed * dt;
     player.head.x = clamp(player.head.x, 24, routeMaxX - 24);
     player.head.y = clamp(player.head.y, 24, world.config.height - 24);
     moveBody(player, world.config.segmentSpacing);
     applyFormation(world, player, formation, dt);
+    if (formation !== 'follow') {
+      preserveFormationSpacing(player, world.config.segmentSpacing);
+    }
   }
 }
 

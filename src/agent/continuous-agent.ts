@@ -1,8 +1,12 @@
 import type { AgentObservation, PlayerInput } from '../game/sim/types.ts';
 
-function turnToward(angle: number): -1 | 0 | 1 {
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function turnToward(angle: number): number {
   if (Math.abs(angle) < 0.12) return 0;
-  return angle < 0 ? -1 : 1;
+  return clamp(angle / (Math.PI * 0.4), -1, 1);
 }
 
 export function chooseContinuousHeuristicAction(observation: AgentObservation): PlayerInput {

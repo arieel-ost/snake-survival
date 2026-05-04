@@ -1,14 +1,22 @@
 import { angleDelta } from '../sim/math.ts';
 import type { FormationMode, PlayerInput } from '../sim/types.ts';
 
+const CRAWL_THROTTLE = 0.32;
+const SOFT_TURN_ANGLE = Math.PI * 0.35;
+const TURN_DEADZONE = 0.04;
+
 function hasAny(codes: Set<string>, values: string[]) {
   return values.some(value => codes.has(value));
 }
 
-function turnToward(currentAngle: number, desiredAngle: number): -1 | 0 | 1 {
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function turnToward(currentAngle: number, desiredAngle: number): number {
   const delta = angleDelta(currentAngle, desiredAngle);
-  if (Math.abs(delta) < 0.08) return 0;
-  return delta < 0 ? -1 : 1;
+  if (Math.abs(delta) < TURN_DEADZONE) return 0;
+  return clamp(delta / SOFT_TURN_ANGLE, -1, 1);
 }
 
 export function makeDirectionalPlayerInput(codesIterable: Iterable<string>, currentAngle: number): PlayerInput {
@@ -27,7 +35,7 @@ export function makeDirectionalPlayerInput(codesIterable: Iterable<string>, curr
   return {
     playerId: 'p1',
     turn: hasDirection ? turnToward(currentAngle, desiredAngle) : 0,
-    throttle: braking ? 0.25 : hasDirection ? 1 : 0,
+    throttle: braking ? 0 : hasDirection ? 1 : CRAWL_THROTTLE,
     ability: hasAny(codes, ['ShiftLeft', 'ShiftRight']) ? 'dash' : undefined,
     formation,
   };

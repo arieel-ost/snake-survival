@@ -71,7 +71,10 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
 
       const loop = (time: number) => {
         if (disposed) return;
-        if (lastTime === 0) lastTime = time;
+        if (lastTime === 0 || store.phase !== 'playing') {
+          lastTime = time;
+          accumulator = 0;
+        }
         accumulator += Math.min(80, time - lastTime);
         lastTime = time;
 
@@ -149,7 +152,7 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
         </div>
       </section>
 
-      <div className="pixi-controls">WASD/arrows move. Space brakes. Shift dashes. Hold Q for circle tail, E for front arc.</div>
+      <div className="pixi-controls">WASD/arrows steer. Release to crawl. Space brakes. Shift dashes. Hold Q for circle tail, E for front arc.</div>
     </main>
   );
 });

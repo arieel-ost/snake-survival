@@ -5,7 +5,7 @@ export type Vec2 = {
 
 export type PlayerInput = {
   playerId: string;
-  turn: -1 | 0 | 1;
+  turn: number;
   throttle: number;
   ability?: 'dash' | 'coil' | 'shield';
   formation?: FormationMode;
