@@ -69,14 +69,18 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
         return;
       }
 
+      let wasPlaying = false;
       const loop = (time: number) => {
         if (disposed) return;
-        if (lastTime === 0 || store.phase !== 'playing') {
+        const playing = store.phase === 'playing';
+        if (!wasPlaying && playing) {
           lastTime = time;
           accumulator = 0;
         }
+        if (lastTime === 0) lastTime = time;
         accumulator += Math.min(80, time - lastTime);
         lastTime = time;
+        wasPlaying = playing;
 
         const world = worldRef.current;
         const events: GameEvent[] = [];
