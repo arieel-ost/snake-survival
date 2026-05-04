@@ -200,6 +200,8 @@ test('mounted weapons fire friendly projectiles at enemies in range', () => {
     radius: 13,
     speed: 0,
     fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
   }];
 
   step(world, { throttle: 0 });
@@ -233,6 +235,8 @@ test('friendly projectiles damage enemies and award score on kill', () => {
     radius: 13,
     speed: 0,
     fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
   }];
 
   const result = step(world, { throttle: 0 });
@@ -270,6 +274,8 @@ test('shooter enemies fire hostile projectiles toward the core', () => {
     radius: 14,
     speed: 0,
     fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
   }];
 
   step(world, { throttle: 0 });
@@ -281,7 +287,7 @@ test('snake body intercepts hostile projectiles before they hit the core', () =>
   const world = createWorld(19, { spawnInitialThreats: false });
   const segment = world.players[0].body[0];
   const bodyLengthBefore = world.players[0].body.length;
-  const hitSegmentStart = { x: segment.x, y: segment.y };
+  const secondSegmentStart = { x: world.players[0].body[1].x, y: world.players[0].body[1].y };
   world.projectiles = [{
     id: 'hostile-shot-test',
     x: segment.x,
@@ -300,16 +306,17 @@ test('snake body intercepts hostile projectiles before they hit the core', () =>
   assert.equal(world.core.hp, world.core.maxHp);
   assert.equal(world.projectiles.length, 0);
   assert.equal(world.players[0].body.length, bodyLengthBefore - 1);
-  assert.equal(world.players[0].body[0].x, hitSegmentStart.x);
-  assert.equal(world.players[0].body[0].y, hitSegmentStart.y);
+  assert.equal(world.players[0].body[0].x, secondSegmentStart.x);
+  assert.equal(world.players[0].body[0].y, secondSegmentStart.y);
   assert.ok(result.events.some(event => event.type === 'body_intercepted_projectile'));
+  assert.ok(result.events.some(event => event.type === 'body_segment_destroyed'));
 });
 
-test('enemy body interception trims the tail rather than cutting the hit segment', () => {
+test('enemy body interception destroys the hit segment', () => {
   const world = createWorld(21, { spawnInitialThreats: false });
   const segment = world.players[0].body[0];
   const bodyLengthBefore = world.players[0].body.length;
-  const hitSegmentStart = { x: segment.x, y: segment.y };
+  const secondSegmentStart = { x: world.players[0].body[1].x, y: world.players[0].body[1].y };
   world.enemies = [{
     id: 'tail-damage-test',
     kind: 'chaser',
@@ -322,14 +329,17 @@ test('enemy body interception trims the tail rather than cutting the hit segment
     radius: 13,
     speed: 0,
     fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
   }];
 
-  step(world, { throttle: 0 });
+  const result = step(world, { throttle: 0 });
 
   assert.equal(world.players[0].body.length, bodyLengthBefore - 1);
-  assert.equal(world.players[0].body[0].x, hitSegmentStart.x);
-  assert.equal(world.players[0].body[0].y, hitSegmentStart.y);
+  assert.equal(world.players[0].body[0].x, secondSegmentStart.x);
+  assert.equal(world.players[0].body[0].y, secondSegmentStart.y);
   assert.equal(world.enemies.length, 0);
+  assert.ok(result.events.some(event => event.type === 'body_segment_destroyed'));
 });
 
 test('shield stacks absorb body interception damage from enemies', () => {
@@ -349,6 +359,8 @@ test('shield stacks absorb body interception damage from enemies', () => {
     radius: 13,
     speed: 0,
     fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
   }];
 
   const result = step(world, { throttle: 0 });
@@ -406,6 +418,8 @@ test('enemy contact damages the core and emits an event', () => {
     radius: 13,
     speed: 0,
     fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
   }];
 
   const hpBefore = world.core.hp;

@@ -62,6 +62,10 @@ export class RunStore {
       this.latestEvent = 'Core impact';
     } else if (lastEvent?.type === 'enemy_blocked') {
       this.latestEvent = 'Body intercepted threat';
+    } else if (lastEvent?.type === 'body_segment_destroyed') {
+      this.latestEvent = lastEvent.hadWeapon ? 'Segment lost (weapon destroyed!)' : 'Segment destroyed';
+    } else if (lastEvent?.type === 'weapon_lost') {
+      this.latestEvent = `${lastEvent.weaponKind} lost!`;
     }
 
     if (world.core.hp <= 0) {

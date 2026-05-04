@@ -1,23 +1,34 @@
-import { Application, Container, Graphics } from 'pixi.js';
+import { Application, Container, Graphics, Sprite } from 'pixi.js';
 import { createCamera, updateCamera, worldToScreen, type CameraState } from './camera.ts';
-import type { BodySegment, EnemyState, PickupState, ProjectileState, SnakePlayer, World } from '../sim/types.ts';
+import { createTextureAtlas, type TextureAtlas } from './TextureAtlas.ts';
+import { SpriteRegistry } from './SpriteRegistry.ts';
+import type { EnemyState, PickupState, ProjectileState, SnakePlayer, World } from '../sim/types.ts';
 
 const VIEW_W = 960;
 const VIEW_H = 540;
 
-function drawCircle(graphics: Graphics, x: number, y: number, radius: number, fill: number, stroke?: number) {
-  graphics.circle(x, y, radius).fill(fill);
-  if (stroke !== undefined) {
-    graphics.circle(x, y, radius).stroke({ color: stroke, width: 2, alpha: 0.95 });
-  }
-}
+const WEAPON_COLORS: Record<string, number> = {
+  pea: 0x7be66f,
+  frost: 0x72d7ff,
+  laser: 0xff4466,
+  kanone: 0xffaa22,
+  blitz: 0xddaaff,
+  rakete: 0xff6644,
+};
 
 export class PixiGameView {
   private readonly app = new Application();
   private readonly camera: CameraState = createCamera();
   private readonly worldLayer = new Container();
+  private readonly bgLayer = new Graphics();
+  private readonly entityLayer = new Container();
   private readonly fxLayer = new Graphics();
+  private atlas: TextureAtlas | null = null;
   private mounted = false;
+
+  private readonly enemySprites = new SpriteRegistry<Sprite>();
+  private readonly pickupSprites = new SpriteRegistry<Sprite>();
+  private readonly projectileSprites = new SpriteRegistry<Sprite>();
 
   async mount(container: HTMLElement) {
     if (this.mounted) return;
@@ -34,27 +45,34 @@ export class PixiGameView {
     this.app.canvas.className = 'pixi-canvas';
     container.appendChild(this.app.canvas);
     this.app.stage.addChild(this.worldLayer);
+    this.worldLayer.addChild(this.bgLayer);
+    this.worldLayer.addChild(this.entityLayer);
     this.worldLayer.addChild(this.fxLayer);
+    this.atlas = createTextureAtlas(this.app.renderer);
     this.mounted = true;
   }
 
   destroy() {
     if (!this.mounted) return;
+    this.enemySprites.clear(s => s.destroy());
+    this.pickupSprites.clear(s => s.destroy());
+    this.projectileSprites.clear(s => s.destroy());
     this.app.destroy(true, { children: true });
     this.mounted = false;
   }
 
   render(world: World) {
-    if (!this.mounted) return;
+    if (!this.mounted || !this.atlas) return;
 
     updateCamera(this.camera, world, VIEW_W, VIEW_H);
+    this.bgLayer.clear();
     this.fxLayer.clear();
     this.drawBackground(world);
     this.drawRoute(world);
     this.drawFormationGuide(world);
-    this.drawPickups(world.pickups);
-    this.drawProjectiles(world.projectiles);
-    this.drawEnemies(world.enemies);
+    this.renderPickups(world.pickups);
+    this.renderProjectiles(world.projectiles);
+    this.renderEnemies(world.enemies);
     for (const player of world.players) {
       this.drawSnake(player);
     }
@@ -63,7 +81,7 @@ export class PixiGameView {
   }
 
   private drawBackground(world: World) {
-    const g = this.fxLayer;
+    const g = this.bgLayer;
     g.rect(0, 0, VIEW_W, VIEW_H).fill(0x0c1116);
 
     const offset = -((this.camera.x * 0.08) % 120);
@@ -76,7 +94,7 @@ export class PixiGameView {
   }
 
   private drawRoute(world: World) {
-    const g = this.fxLayer;
+    const g = this.bgLayer;
     const center = worldToScreen(this.camera, world.core.x, world.core.y);
     g.moveTo(0, center.y - 74)
       .lineTo(VIEW_W, center.y - 94)
@@ -99,12 +117,20 @@ export class PixiGameView {
 
   private drawCore(world: World) {
     const core = worldToScreen(this.camera, world.core.x, world.core.y);
-    const hpRatio = world.core.hp / world.core.maxHp;
     const g = this.fxLayer;
-    drawCircle(g, core.x, core.y, world.core.radius + 8, 0x1f3435);
-    drawCircle(g, core.x, core.y, world.core.radius, 0xa6d8d1, 0xe8fff8);
+
+    // Core sprite drawn via fxLayer for now (single instance, not worth pooling)
+    g.circle(core.x, core.y, world.core.radius + 8).fill(0x1f3435);
+    g.circle(core.x, core.y, world.core.radius).fill(0xa6d8d1);
+    g.circle(core.x, core.y, world.core.radius).stroke({ color: 0xe8fff8, width: 2 });
+    g.circle(core.x, core.y, 8).fill(0xe8fff8);
+    g.moveTo(core.x - 12, core.y).lineTo(core.x + 12, core.y).stroke({ color: 0x6ab8b0, width: 2, alpha: 0.6 });
+    g.moveTo(core.x, core.y - 12).lineTo(core.x, core.y + 12).stroke({ color: 0x6ab8b0, width: 2, alpha: 0.6 });
+
+    // HP bar
+    const hpRatio = world.core.hp / world.core.maxHp;
     g.rect(core.x - 28, core.y + world.core.radius + 14, 56, 5).fill(0x273239);
-    g.rect(core.x - 28, core.y + world.core.radius + 14, 56 * hpRatio, 5).fill(0x86d993);
+    g.rect(core.x - 28, core.y + world.core.radius + 14, 56 * hpRatio, 5).fill(hpRatio > 0.5 ? 0x86d993 : hpRatio > 0.25 ? 0xd9c93d : 0xd94040);
   }
 
   private drawFormationGuide(world: World) {
@@ -129,11 +155,8 @@ export class PixiGameView {
       const angle = -Math.PI * 0.42 + Math.PI * 0.84 * t;
       const x = core.x + Math.cos(angle) * radius;
       const y = core.y + Math.sin(angle) * radius;
-      if (index === 0) {
-        g.moveTo(x, y);
-      } else {
-        g.lineTo(x, y);
-      }
+      if (index === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
     }
     g.stroke({ color: 0xffcf5e, width: 2, alpha: 0.3 });
   }
@@ -142,104 +165,175 @@ export class PixiGameView {
     const g = this.fxLayer;
     const body = [...player.body].reverse();
     for (let index = 0; index < body.length; index++) {
-      this.drawSegment(body[index], index / Math.max(1, body.length - 1));
+      const segment = body[index];
+      const pos = worldToScreen(this.camera, segment.x, segment.y);
+      const damaged = segment.hp < segment.maxHp;
+      const t = index / Math.max(1, body.length - 1);
+      const baseColor = damaged ? 0x994433 : (t > 0.65 ? 0xb86e35 : 0xcf8244);
+      const ringColor = damaged ? 0xff6655 : 0xe6b47e;
+
+      g.circle(pos.x, pos.y, segment.radius).fill(baseColor);
+      g.circle(pos.x, pos.y, segment.radius).stroke({ color: ringColor, width: 2 });
+
+      if (segment.weapon) {
+        const weaponColor = WEAPON_COLORS[segment.weapon.kind] ?? 0x7be66f;
+        const barrelLen = segment.weapon.kind === 'rakete' ? 16 : segment.weapon.kind === 'kanone' ? 15 : 13;
+        const barrelWidth = segment.weapon.kind === 'kanone' ? 5 : segment.weapon.kind === 'laser' ? 2 : 3;
+        const barrelX = pos.x + Math.cos(segment.weapon.angle) * barrelLen;
+        const barrelY = pos.y + Math.sin(segment.weapon.angle) * barrelLen;
+        g.moveTo(pos.x, pos.y).lineTo(barrelX, barrelY)
+          .stroke({ color: weaponColor, width: barrelWidth, alpha: 0.95 });
+        g.circle(pos.x, pos.y, 4).fill(weaponColor);
+        g.circle(pos.x, pos.y, 4).stroke({ color: 0xf3ffe0, width: 1 });
+      }
     }
 
     const head = worldToScreen(this.camera, player.head.x, player.head.y);
     if (player.buffs.shieldStacks > 0) {
-      drawCircle(g, head.x, head.y, player.radius + 11, 0x1c4252, 0x72d7ff);
+      const alpha = 0.25 + player.buffs.shieldStacks * 0.12;
+      g.circle(head.x, head.y, player.radius + 11).stroke({ color: 0x72d7ff, width: 3, alpha });
+      for (let i = 0; i < player.buffs.shieldStacks; i++) {
+        const a = (Math.PI * 2 * i) / Math.max(1, player.buffs.shieldStacks) - Math.PI / 2;
+        g.circle(head.x + Math.cos(a) * (player.radius + 11), head.y + Math.sin(a) * (player.radius + 11), 2)
+          .fill({ color: 0xffffff, alpha: 0.6 });
+      }
     }
-    drawCircle(g, head.x, head.y, player.radius + 2, 0x3a2d20);
-    drawCircle(g, head.x, head.y, player.radius, 0xd99145, 0xffd7a0);
-    const noseX = head.x + Math.cos(player.angle) * (player.radius + 6);
-    const noseY = head.y + Math.sin(player.angle) * (player.radius + 6);
-    g.moveTo(head.x, head.y).lineTo(noseX, noseY).stroke({ color: 0x27190e, width: 3, alpha: 0.9 });
+    g.circle(head.x, head.y, player.radius + 2).fill(0x3a2d20);
+    g.circle(head.x, head.y, player.radius).fill(0xd99145);
+    g.circle(head.x, head.y, player.radius).stroke({ color: 0xffd7a0, width: 2 });
+    // Eyes
+    const eyeOffset = player.radius * 0.4;
+    const eyeAngle1 = player.angle - 0.45;
+    const eyeAngle2 = player.angle + 0.45;
+    g.circle(head.x + Math.cos(eyeAngle1) * eyeOffset, head.y + Math.sin(eyeAngle1) * eyeOffset, 2.5).fill(0x27190e);
+    g.circle(head.x + Math.cos(eyeAngle2) * eyeOffset, head.y + Math.sin(eyeAngle2) * eyeOffset, 2.5).fill(0x27190e);
+    // Nose/direction
+    const noseX = head.x + Math.cos(player.angle) * (player.radius + 5);
+    const noseY = head.y + Math.sin(player.angle) * (player.radius + 5);
+    g.moveTo(head.x + Math.cos(player.angle) * player.radius * 0.6, head.y + Math.sin(player.angle) * player.radius * 0.6)
+      .lineTo(noseX, noseY)
+      .stroke({ color: 0x27190e, width: 3, alpha: 0.9 });
   }
 
-  private drawSegment(segment: BodySegment, t: number) {
-    const pos = worldToScreen(this.camera, segment.x, segment.y);
-    const color = t > 0.65 ? 0xb86e35 : 0xcf8244;
-    drawCircle(this.fxLayer, pos.x, pos.y, segment.radius, color, 0xe6b47e);
-    if (segment.weapon) {
-      const weaponColor = segment.weapon.kind === 'frost' ? 0x72d7ff : 0x7be66f;
-      const barrelX = pos.x + Math.cos(segment.weapon.angle) * 13;
-      const barrelY = pos.y + Math.sin(segment.weapon.angle) * 13;
-      this.fxLayer.moveTo(pos.x, pos.y)
-        .lineTo(barrelX, barrelY)
-        .stroke({ color: weaponColor, width: 3, alpha: 0.95 });
-      drawCircle(this.fxLayer, pos.x, pos.y, 4, weaponColor, 0xf3ffe0);
-    }
-  }
+  private renderEnemies(enemies: EnemyState[]) {
+    const g = this.fxLayer;
+    const activeIds = new Set<string>();
 
-  private drawEnemies(enemies: EnemyState[]) {
     for (const enemy of enemies) {
+      activeIds.add(enemy.id);
       const pos = worldToScreen(this.camera, enemy.x, enemy.y);
-      const fill = enemy.kind === 'brute' ? 0x9a55d6 : enemy.kind === 'shooter' ? 0xd98a3d : 0xd74f65;
-      const ring = enemy.kind === 'brute' ? 0xd6b0ff : enemy.kind === 'shooter' ? 0xffd29c : 0xf3a2ae;
-      drawCircle(this.fxLayer, pos.x, pos.y, enemy.radius + 3, 0x331821);
-      drawCircle(this.fxLayer, pos.x, pos.y, enemy.radius, fill, ring);
-      if (enemy.kind === 'shooter') {
-        this.fxLayer.moveTo(pos.x - 7, pos.y)
-          .lineTo(pos.x + 7, pos.y)
-          .stroke({ color: 0x2b1c12, width: 3, alpha: 0.8 });
-      } else if (enemy.kind === 'brute') {
-        this.fxLayer.circle(pos.x, pos.y, enemy.radius * 0.45).stroke({ color: 0x2a1738, width: 3, alpha: 0.8 });
+
+      // Off-screen cull
+      if (pos.x < -40 || pos.x > VIEW_W + 40 || pos.y < -40 || pos.y > VIEW_H + 40) continue;
+
+      let sprite = this.enemySprites.get(enemy.id);
+      if (!sprite) {
+        sprite = new Sprite(this.atlas!.enemies[enemy.kind]);
+        sprite.anchor.set(0.5);
+        this.entityLayer.addChild(sprite);
+        this.enemySprites.set(enemy.id, sprite);
+      }
+      sprite.texture = this.atlas!.enemies[enemy.kind];
+      sprite.position.set(pos.x, pos.y);
+      sprite.visible = true;
+
+      // Slow ring
+      if (enemy.slowMs > 0) {
+        g.circle(pos.x, pos.y, enemy.radius + 5).stroke({ color: 0x72d7ff, width: 2, alpha: 0.5 });
+      }
+
+      // HP bar for tough enemies
+      if (enemy.maxHp > 2) {
+        const hpRatio = enemy.hp / enemy.maxHp;
+        const barW = enemy.radius * 1.8;
+        g.rect(pos.x - barW / 2, pos.y - enemy.radius - 10, barW, 3).fill(0x273239);
+        g.rect(pos.x - barW / 2, pos.y - enemy.radius - 10, barW * hpRatio, 3).fill(0xd74f65);
       }
     }
+
+    this.enemySprites.sweep(activeIds, sprite => {
+      this.entityLayer.removeChild(sprite);
+      sprite.destroy();
+    });
   }
 
-  private drawPickups(pickups: PickupState[]) {
+  private renderPickups(pickups: PickupState[]) {
+    const activeIds = new Set<string>();
+
     for (const pickup of pickups) {
+      activeIds.add(pickup.id);
       const pos = worldToScreen(this.camera, pickup.x, pickup.y);
-      const fill = pickup.kind === 'shield'
-        ? 0x72d7ff
-        : pickup.kind === 'fireSpeed'
-          ? 0xffcf5e
-          : pickup.kind === 'weapon'
-            ? 0x9b7bff
-            : 0x88d36d;
-      drawCircle(this.fxLayer, pos.x, pos.y, pickup.radius + 6, 0x111a1f);
-      drawCircle(this.fxLayer, pos.x, pos.y, pickup.radius + 2, fill, 0xf7fff0);
-      if (pickup.kind === 'shield') {
-        this.fxLayer.moveTo(pos.x, pos.y - 11)
-          .lineTo(pos.x + 10, pos.y - 4)
-          .lineTo(pos.x + 8, pos.y + 8)
-          .lineTo(pos.x, pos.y + 13)
-          .lineTo(pos.x - 8, pos.y + 8)
-          .lineTo(pos.x - 10, pos.y - 4)
-          .closePath()
-          .stroke({ color: 0xf4fdff, width: 3, alpha: 0.95 });
-      } else if (pickup.kind === 'weapon') {
-        this.fxLayer.moveTo(pos.x - 10, pos.y + 5)
-          .lineTo(pos.x + 9, pos.y - 5)
-          .stroke({ color: 0xf4fdff, width: 4, alpha: 0.95 });
-        this.fxLayer.circle(pos.x + 9, pos.y - 5, 3).fill(0xf4fdff);
-      } else if (pickup.kind === 'fireSpeed') {
-        this.fxLayer.moveTo(pos.x - 3, pos.y - 13)
-          .lineTo(pos.x + 6, pos.y - 3)
-          .lineTo(pos.x + 1, pos.y - 3)
-          .lineTo(pos.x + 6, pos.y + 13)
-          .lineTo(pos.x - 7, pos.y + 1)
-          .lineTo(pos.x - 1, pos.y + 1)
-          .closePath()
-          .fill(0x2b210b);
-      } else {
-        this.fxLayer.moveTo(pos.x - 9, pos.y)
-          .lineTo(pos.x + 9, pos.y)
-          .stroke({ color: 0x173018, width: 4, alpha: 0.95 });
-        this.fxLayer.moveTo(pos.x, pos.y - 9)
-          .lineTo(pos.x, pos.y + 9)
-          .stroke({ color: 0x173018, width: 4, alpha: 0.95 });
+      if (pos.x < -30 || pos.x > VIEW_W + 30 || pos.y < -30 || pos.y > VIEW_H + 30) continue;
+
+      let sprite = this.pickupSprites.get(pickup.id);
+      if (!sprite) {
+        const texture = pickup.kind === 'weapon'
+          ? this.atlas!.weapons[pickup.weaponKind ?? 'pea']
+          : this.atlas!.pickups[pickup.kind];
+        sprite = new Sprite(texture);
+        sprite.anchor.set(0.5);
+        this.entityLayer.addChild(sprite);
+        this.pickupSprites.set(pickup.id, sprite);
       }
+      sprite.position.set(pos.x, pos.y);
+      sprite.visible = true;
+
+      // Gentle float animation
+      sprite.position.y += Math.sin(Date.now() * 0.003 + pickup.x) * 2;
     }
+
+    this.pickupSprites.sweep(activeIds, sprite => {
+      this.entityLayer.removeChild(sprite);
+      sprite.destroy();
+    });
   }
 
-  private drawProjectiles(projectiles: ProjectileState[]) {
+  private renderProjectiles(projectiles: ProjectileState[]) {
+    const g = this.fxLayer;
+    const activeIds = new Set<string>();
+
     for (const projectile of projectiles) {
+      activeIds.add(projectile.id);
       const pos = worldToScreen(this.camera, projectile.x, projectile.y);
-      const fill = Number.parseInt(projectile.color.slice(1), 16);
-      drawCircle(this.fxLayer, pos.x, pos.y, projectile.radius + 2, projectile.friendly ? 0x18301c : 0x3a2015);
-      drawCircle(this.fxLayer, pos.x, pos.y, projectile.radius, fill, projectile.friendly ? 0xeaffdf : 0xffd7b0);
+      if (pos.x < -20 || pos.x > VIEW_W + 20 || pos.y < -20 || pos.y > VIEW_H + 20) continue;
+
+      let sprite = this.projectileSprites.get(projectile.id);
+      if (!sprite) {
+        const texture = projectile.friendly ? this.atlas!.projectileFriendly : this.atlas!.projectileHostile;
+        sprite = new Sprite(texture);
+        sprite.anchor.set(0.5);
+        this.entityLayer.addChild(sprite);
+        this.projectileSprites.set(projectile.id, sprite);
+      }
+      sprite.position.set(pos.x, pos.y);
+      sprite.visible = true;
+
+      // Scale based on radius
+      const baseScale = projectile.radius / 4;
+      sprite.scale.set(baseScale);
+
+      // Trail effect via Graphics
+      const speed = Math.hypot(projectile.vx, projectile.vy);
+      if (speed > 180) {
+        const trailLen = Math.min(14, speed * 0.025);
+        const angle = Math.atan2(-projectile.vy, -projectile.vx);
+        const tx = pos.x + Math.cos(angle) * trailLen;
+        const ty = pos.y + Math.sin(angle) * trailLen;
+        const color = Number.parseInt(projectile.color.slice(1), 16);
+        g.moveTo(pos.x, pos.y).lineTo(tx, ty)
+          .stroke({ color, width: projectile.radius * 0.8, alpha: 0.3 });
+      }
+
+      // Glow for special projectiles
+      if (projectile.splash || projectile.homing) {
+        const color = Number.parseInt(projectile.color.slice(1), 16);
+        g.circle(pos.x, pos.y, projectile.radius + 5).fill({ color, alpha: 0.15 });
+      }
     }
+
+    this.projectileSprites.sweep(activeIds, sprite => {
+      this.entityLayer.removeChild(sprite);
+      sprite.destroy();
+    });
   }
 }
