@@ -11,7 +11,15 @@ export interface FruitType {
   name: string;
   points: number;
   color: string;
-  effect: 'speedUp' | 'bonus' | 'growOne' | 'slowDown' | 'shrink' | 'grow' | 'heal' | null;
+  effect:
+    | "speedUp"
+    | "bonus"
+    | "growOne"
+    | "slowDown"
+    | "shrink"
+    | "grow"
+    | "heal"
+    | null;
   chance: number;
   desc?: string;
 }
@@ -33,7 +41,7 @@ export interface WeaponType {
   homing?: boolean;
   chain?: number;
   dot?: boolean;
-  targetPriority?: 'enemy' | 'barrier';
+  targetPriority?: "enemy" | "barrier";
 }
 
 export interface EnemyType {
@@ -51,6 +59,33 @@ export interface EnemyType {
   explodeDmg?: number;
   phases?: boolean;
   splits?: boolean;
+  /** 'walker' = must follow walkable terrain; 'flyer' = ignores terrain. Defaults to flyer for back-compat. */
+  layer?: "walker" | "flyer";
+}
+
+// ============================================================
+// TERRAIN
+// ============================================================
+
+export type CellKind =
+  | "walkable"
+  | "soft"
+  | "medium"
+  | "hard"
+  | "bedrock"
+  | "crystal";
+
+export interface BuriedItem {
+  type: "fruit" | "weapon";
+  payload: FruitType | WeaponType;
+}
+
+export interface Cell {
+  kind: CellKind;
+  buried?: BuriedItem;
+  /** Snake-tick progress on chewing this filled cell. 0 = untouched, fills to
+   *  the cell's chewRequired threshold, then converts to walkable. */
+  chewProgress?: number;
 }
 
 export interface WeaponInstance {
@@ -111,7 +146,7 @@ export interface WeaponPickup extends Vec2 {
   maxAge: number;
 }
 
-export type PowerPickupType = 'shield' | 'fireSpeed';
+export type PowerPickupType = "shield" | "fireSpeed";
 
 export interface PowerPickup extends Vec2 {
   type: PowerPickupType;
@@ -174,7 +209,7 @@ export interface Projectile {
   homing?: Enemy | Barrier | EnemyTower | null;
   chain?: number;
   dot?: boolean;
-  targetPriority?: 'enemy' | 'barrier';
+  targetPriority?: "enemy" | "barrier";
 }
 
 export interface Particle {
@@ -220,4 +255,19 @@ export interface GameState {
   waveTargetsTotal: number;
   waveTargetsDestroyed: number;
   waveTowerSpawnsRemaining: number;
+
+  // Terrain layer: visible-grid cells. Indexed [y][x] (rows × cols).
+  terrain: Cell[][];
+  // Flow field for walker pathing toward the core. Indexed [y][x].
+  // Each cell stores the next-step direction; null = unreachable.
+  flowField: ({ dx: number; dy: number } | null)[][];
+  // True when convoy scroll is gated by filled terrain in front of the nest.
+  coreBlocked: boolean;
+  // Per-wave terrain seed (deterministic gen).
+  terrainSeed: number;
+
+  // Death wall — slow-advancing kill zone from the left edge. Convoy scroll
+  // pushes it back; stalls let it close in on the core.
+  deathWallX: number;
+  nextDeathWallTick: number;
 }
