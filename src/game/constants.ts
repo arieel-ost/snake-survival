@@ -6,7 +6,14 @@ export const COLS = CANVAS_SIZE / CELL;
 export const ROWS = CANVAS_SIZE / CELL;
 // Snake tick interval in ms. 50% slower than original 150 — gives players more
 // time to read the field and make tactical choices instead of twitch reactions.
+// Wave-scaled minimum: max(75, 225 - (wave-1)*8) → wave 10 = 153ms.
 export const BASE_SPEED = 225;
+
+// Per-wave route progress (in cells of convoy advance) needed to clear the
+// wave by escort completion alone. With CONVOY_SCROLL_MS=850, ~16 cells = ~14s
+// of unbroken forward motion — fast enough to feel like a destination, slow
+// enough that combat still resolves before route ends.
+export const WAVE_ROUTE_LENGTH = 16;
 export const MAX_WAVES = 10;
 export const BUFF_DURATION = 5000;
 export const PLAYER_MAX_HEALTH = 4;
@@ -38,19 +45,23 @@ export const NEST_ROW_DENSITY_MULT = 1.0;
 export const OUTER_ROW_DENSITY_MULT = 0.4;
 /** Chance that a generated crystal gets a stationary Waechter guard nearby. */
 export const POI_GUARD_CHANCE = 0.55;
-/** Soft cells have NO blind loot — visible crystals are the only buried rewards.
- *  Players always know what they're committing time to dig for. */
-export const BURIED_FRUIT_CHANCE = 0;
-export const BURIED_WEAPON_CHANCE = 0;
-/** Chance that a soft cell is upgraded to a glowing crystal (visible loot). */
-export const CRYSTAL_CHANCE = 0.024;
+/** Soft cells have a small chance of buried fruit/weapon — restores the
+ *  "every dig is a question" pillar. Crystals stay rare so they read as
+ *  landmarks rather than constants. */
+export const BURIED_FRUIT_CHANCE = 0.05;
+export const BURIED_WEAPON_CHANCE = 0.02;
+/** Chance that a soft cell is upgraded to a glowing crystal (visible loot).
+ *  Lowered so crystals feel like landmarks (~7/wave instead of ~20). */
+export const CRYSTAL_CHANCE = 0.008;
 /** Of crystals, share that contain fruit (red glow) vs weapons (purple glow). */
 export const CRYSTAL_FRUIT_SHARE = 0.45;
 
-// Chew costs in snake ticks. 1 tick ≈ state.speed ms (~150ms base, ~75ms late waves).
+// Chew costs in snake ticks. 1 tick ≈ state.speed ms (225ms base → 153ms wave 10).
+// Hard at 30 ticks = 6.75s base / 4.6s late — costly but no longer a softlock
+// vector under death wall pressure (was 50/11.25s).
 export const CHEW_TICKS_SOFT = 5;
 export const CHEW_TICKS_MEDIUM = 15;
-export const CHEW_TICKS_HARD = 50;
+export const CHEW_TICKS_HARD = 30;
 export const CHEW_TICKS_CRYSTAL = 8;
 
 // Hardness tier colors — distinct so the player reads danger at a glance.
@@ -85,8 +96,9 @@ export const TIER_BEDROCK_NEST = 0.0;
 // DEATH WALL
 // ============================================================
 
-/** Death wall ticks right (toward core) every N ms when convoy is stalled. */
-export const DEATH_WALL_ADVANCE_MS = 2400;
+/** Death wall ticks right (toward core) every N ms when convoy is stalled.
+ *  Tightened from 2400 — old wave-4 first-engagement was too gentle. */
+export const DEATH_WALL_ADVANCE_MS = 1800;
 /** Initial column position of the death wall (off-screen left). */
 export const DEATH_WALL_START_X = -3;
 /** Maximum cells the wall can recede past the left edge (don't let it stack infinitely). */
@@ -175,7 +187,7 @@ export const WEAPONS: WeaponType[] = [
     glow: "#22cc22",
     range: 4,
     damage: 1,
-    rateMs: 350,
+    rateMs: 300,
     projSpeed: 7,
     projSize: 3,
     segSize: 1,

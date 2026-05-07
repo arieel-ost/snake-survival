@@ -346,10 +346,26 @@ export function rebuildFlowField(state: GameState) {
     { length: ROWS },
     () => Array(COLS).fill(null),
   );
-  // Distance grid initialized to Infinity except seeds (nest cells) at 0.
   const dist: number[][] = Array.from({ length: ROWS }, () =>
     Array(COLS).fill(Number.POSITIVE_INFINITY),
   );
+
+  // ⚡ Body-as-wall: snake body segments BLOCK the flow field. Walker enemies
+  // route around them, which means parking your tail across a corridor is a
+  // real wall — the game's signature pillar. Skip head (segment 0) so walkers
+  // can still approach to deal contact damage at the front.
+  const blockedBySnake: boolean[][] = Array.from({ length: ROWS }, () =>
+    Array(COLS).fill(false),
+  );
+  for (const player of state.players) {
+    if (!player.alive) continue;
+    for (let s = 1; s < player.snake.length; s++) {
+      const seg = player.snake[s];
+      if (seg.x >= 0 && seg.x < COLS && seg.y >= 0 && seg.y < ROWS) {
+        blockedBySnake[seg.y][seg.x] = true;
+      }
+    }
+  }
 
   type QItem = { x: number; y: number };
   const q: QItem[] = [];
@@ -361,7 +377,6 @@ export function rebuildFlowField(state: GameState) {
     }
   }
 
-  // 4-neighbor BFS through walkable cells only.
   const NEIGHBORS = [
     { dx: 1, dy: 0 },
     { dx: -1, dy: 0 },
@@ -376,9 +391,9 @@ export function rebuildFlowField(state: GameState) {
       const ny = y + n.dy;
       if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) continue;
       if (!isWalkable(state.terrain[ny][nx])) continue;
+      if (blockedBySnake[ny][nx]) continue;
       if (dist[ny][nx] !== Number.POSITIVE_INFINITY) continue;
       dist[ny][nx] = dist[y][x] + 1;
-      // Step from (nx,ny) toward nest = -n.dx, -n.dy (back toward (x,y))
       ff[ny][nx] = { dx: -n.dx, dy: -n.dy };
       q.push({ x: nx, y: ny });
     }

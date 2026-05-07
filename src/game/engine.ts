@@ -42,6 +42,7 @@ import {
   CRYSTAL_WEAPON_COLOR,
   CRYSTAL_FRUIT_COLOR,
   POI_GUARD_CHANCE,
+  WAVE_ROUTE_LENGTH,
 } from "./constants";
 import {
   randomFreeCell,
@@ -681,6 +682,9 @@ function tryCollectWeaponPickup(
 }
 
 function damageSnake(state: GameState, player: Player, amount: number) {
+  // Hitstop on player damage — pauses everything for ~60ms per hit so the
+  // impact reads. Capped so multi-damage events don't lock the game.
+  state.hitstopMs = Math.min(120, (state.hitstopMs || 0) + 60);
   for (let i = 0; i < amount; i++) {
     if (player.buffs.shield && player.buffs.shield.expires > Date.now()) {
       player.buffs.shield.stacks = (player.buffs.shield.stacks || 0) - 1;
@@ -943,7 +947,17 @@ function advanceConvoy(state: GameState) {
 function killEnemy(state: GameState, e: Enemy) {
   if (!state.enemies.includes(e)) return;
   state.teamScore += e.type.score;
-  spawnParticles(state, e.x, e.y, e.type.color, 10);
+  // Scaled kill payoff: heavier enemies = bigger pop. Particle count scales
+  // with score (1 → 10 particles, 6 → 30 particles for boss-tier).
+  const burst = 6 + Math.round(e.type.score * 4);
+  spawnParticles(state, e.x, e.y, e.type.color, burst);
+  // Bonus radial flash for heavy enemies (score >= 3) so kills feel weighty.
+  if (e.type.score >= 3) {
+    spawnParticles(state, e.x, e.y, "#ffffff", 4);
+    // Hitstop scales with weight: 30ms heavy, 60ms boss-tier (Riese/boss).
+    const stop = e.type.hp >= 20 ? 60 : 30;
+    state.hitstopMs = Math.min(120, (state.hitstopMs || 0) + stop);
+  }
   spawnDmgNumber(state, e.x, e.y - 10, `+${e.type.score}`, "#ffff44");
   audio.killSound();
   state.waveTargetsDestroyed++;
@@ -1035,6 +1049,12 @@ function startWave(state: GameState) {
   // Reset death wall each wave (player gets a breather on wave start).
   state.deathWallX = DEATH_WALL_START_X;
   state.nextDeathWallTick = Date.now() + DEATH_WALL_ADVANCE_MS * 1.5;
+
+  // Per-wave route checkpoint — wave clears when convoy advances WAVE_ROUTE_LENGTH
+  // cells beyond this OR all enemies die (whichever first). Restores the
+  // escort-fantasy "destination" rhythm the design called for.
+  state.waveRouteStart = state.routeDistance;
+  state.hitstopMs = 0;
   const foodCount = Math.min(
     1 + Math.floor(state.wave / 4) + Math.max(0, state.players.length - 1),
     5,
@@ -1066,12 +1086,18 @@ function startWave(state: GameState) {
 }
 
 function isWaveCleared(state: GameState) {
-  return (
+  // Kill-quota path (original): every queued enemy + tower spawned + dead.
+  const killQuota =
     state.waveEnemyQueue.length === 0 &&
     state.waveTowerSpawnsRemaining === 0 &&
     state.enemies.length === 0 &&
-    state.enemyTowers.length === 0
-  );
+    state.enemyTowers.length === 0;
+  if (killQuota) return true;
+  // Escort path: convoy advanced enough cells past wave-start. Restores the
+  // "we made it through this stretch" feel even when enemies linger.
+  const routeCovered = state.routeDistance - state.waveRouteStart;
+  if (routeCovered >= WAVE_ROUTE_LENGTH) return true;
+  return false;
 }
 
 function recordWaveProgress(state: GameState, reachedWave: number) {
@@ -1166,6 +1192,8 @@ export function createInitialState(playerCount = 3): GameState {
     terrainSeed,
     deathWallX: DEATH_WALL_START_X,
     nextDeathWallTick: 0,
+    hitstopMs: 0,
+    waveRouteStart: 0,
   };
   rebuildFlowField(state);
 
@@ -1521,9 +1549,11 @@ export function snakeTick(state: GameState): "gameover" | "victory" | null {
     if (p.alive) compactWeaponsFromHead(p);
   });
 
-  // After all digs this tick, refresh walker pathing.
+  // Refresh walker pathing every tick — snake body cells block the flow field
+  // (body-as-wall pillar), so any movement invalidates the prior field.
+  // 26×26 BFS is cheap (~1ms).
+  rebuildFlowField(state);
   if (terrainDirty) {
-    rebuildFlowField(state);
     state.coreBlocked = isCoreBlocked(state);
   }
 
@@ -1554,8 +1584,23 @@ export function snakeTick(state: GameState): "gameover" | "victory" | null {
     return "victory";
   }
 
-  // Wave completion: every queued enemy and static enemy tower must be gone.
+  // Wave completion: kill quota OR route covered (whichever first).
   if (isWaveCleared(state)) {
+    // If route-cleared with surviving threats, despawn them with a celebratory
+    // particle pop — feels like "we made it through, the survivors retreat."
+    if (state.enemies.length > 0 || state.enemyTowers.length > 0) {
+      state.enemies.forEach((e) => {
+        spawnParticles(state, e.x, e.y, e.type.color, 6);
+      });
+      state.enemyTowers.forEach((t) => {
+        const { px, py } = cellCenter(t.x, t.y);
+        spawnParticles(state, px, py, "#ff4466", 6);
+      });
+      state.enemies = [];
+      state.enemyTowers = [];
+      state.waveEnemyQueue = [];
+      state.waveTowerSpawnsRemaining = 0;
+    }
     state.wave++;
     if (state.wave > MAX_WAVES) {
       state.running = false;
@@ -1665,6 +1710,12 @@ function homingTargetPosition(
 
 export function smoothUpdate(state: GameState, dt: number) {
   if (!state.running) return;
+  // Hitstop: pause everything (enemies, projectiles, particles, spawns) for
+  // a few frames after impacts. Decrement and bail; the hit reads.
+  if (state.hitstopMs > 0) {
+    state.hitstopMs = Math.max(0, state.hitstopMs - dt);
+    return;
+  }
   const now = Date.now();
   const W = CANVAS_SIZE,
     H = CANVAS_SIZE;

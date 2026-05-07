@@ -270,4 +270,13 @@ export interface GameState {
   // pushes it back; stalls let it close in on the core.
   deathWallX: number;
   nextDeathWallTick: number;
+
+  // Hitstop pause: when > 0, smoothUpdate + snakeTick freeze for that many ms.
+  // Triggered on snake damage, big enemy kills, boss kills.
+  hitstopMs: number;
+
+  // Per-wave route progress checkpoint. Wave clears when routeDistance
+  // exceeds this by WAVE_ROUTE_LENGTH cells (escort fantasy) — restores
+  // a destination feel even on light-enemy waves.
+  waveRouteStart: number;
 }

@@ -84,10 +84,19 @@ export default function Game() {
       const dt = Math.min(time - lastTimeRef.current, 50);
       lastTimeRef.current = time;
 
-      // Snake ticks
-      s.snakeAccum += dt;
+      // Snake ticks — gated on hitstop. While paused, accumulator doesn't grow,
+      // so there's no lurch when the freeze ends. smoothUpdate handles the
+      // hitstop countdown internally.
       let tickCount = 0;
-      while (s.snakeAccum >= s.speed && s.running && tickCount < 5) {
+      if (s.hitstopMs <= 0) {
+        s.snakeAccum += dt;
+      }
+      while (
+        s.hitstopMs <= 0 &&
+        s.snakeAccum >= s.speed &&
+        s.running &&
+        tickCount < 5
+      ) {
         const result = snakeTick(s);
         s.snakeAccum -= s.speed;
         tickCount++;
