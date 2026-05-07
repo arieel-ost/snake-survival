@@ -2,7 +2,7 @@ import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { isDirectionalGameKey, makeDirectionalPlayerInput } from '../game/input/directController.ts';
 import { PixiGameView } from '../game/render/PixiGameView.ts';
-import { createWorld, stepWorld } from '../game/sim/world.ts';
+import { applyUpgrade, createWorld, stepWorld } from '../game/sim/world.ts';
 import type { GameEvent, World } from '../game/sim/types.ts';
 import { RunStore } from '../game/stores/RunStore.ts';
 import './PixiPrototypeScreen.css';
@@ -11,7 +11,7 @@ const STEP_MS = 1000 / 60;
 
 export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
   const containerRef = useRef<HTMLDivElement>(null);
-  const worldRef = useRef<World>(createWorld(20260504));
+  const worldRef = useRef<World>(createWorld(20260504, { upgradeStopsEnabled: true, upgradeStopInterval: 420 }));
   const store = useMemo(() => {
     const nextStore = new RunStore();
     nextStore.syncFromWorld(worldRef.current, []);
@@ -20,7 +20,7 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
   const keysRef = useRef(new Set<string>());
 
   const restart = useCallback(() => {
-    worldRef.current = createWorld(Date.now() % 100000);
+    worldRef.current = createWorld(Date.now() % 100000, { upgradeStopsEnabled: true, upgradeStopInterval: 420 });
     store.reset();
     store.syncFromWorld(worldRef.current, []);
   }, [store]);
@@ -28,10 +28,20 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
   const startOrRestart = useCallback(() => {
     if (store.phase === 'ready') {
       store.start();
+    } else if (store.phase === 'upgrade') {
+      return;
     } else {
       restart();
     }
   }, [restart, store]);
+
+  const buyUpgrade = useCallback((choiceId: string) => {
+    const world = worldRef.current;
+    if (applyUpgrade(world, choiceId)) {
+      store.phase = 'playing';
+      store.syncFromWorld(world, []);
+    }
+  }, [store]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -116,6 +126,9 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
 
   const routePercent = Math.floor(store.routeProgress * 100);
   const distanceMeters = Math.floor(store.routeDistance / 10);
+  const phaseLabel = store.runPhase === 'survival'
+    ? `Anchor ${store.survivalWave} / ${store.survivalRemaining}`
+    : 'Crawl';
   const formationLabel = store.formationMode === 'frontArc'
     ? 'Front arc'
     : store.formationMode === 'circle'
@@ -131,7 +144,7 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
             <p>Continuous foundation prototype</p>
           </div>
           <button type="button" onClick={startOrRestart}>
-            {store.phase === 'ready' ? 'Start' : 'Restart'}
+            {store.phase === 'ready' ? 'Start' : store.phase === 'upgrade' ? 'Choose Upgrade' : 'Restart'}
           </button>
         </div>
 
@@ -139,11 +152,15 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
 
         <div className="pixi-hud" aria-label="Prototype stats">
           <span>Core {store.coreHp}/{store.coreMaxHp}</span>
+          <span>{phaseLabel}</span>
           <span>Dist {distanceMeters}m / {routePercent}%</span>
           <span>Score {store.score}</span>
           <span>Body {store.snakeLength} / Guns {store.weapons}</span>
+          <span>Gold {store.cargoGold}/{store.cargoCapacity}</span>
+          <span>Wagon {store.wagonCapacity} / Dig +{store.digRadiusBonus}</span>
           <span>Tail {formationLabel}</span>
           <span>Threats {store.enemies}</span>
+          <span>Tunnel {store.openTerrain}</span>
           <span>Shield {store.shieldStacks} / Fire {Math.ceil(store.fireSpeedMs / 1000)}s</span>
           <span>{store.latestEvent}</span>
         </div>
@@ -153,10 +170,35 @@ export const PixiPrototypeScreen = observer(function PixiPrototypeScreen() {
           <span><i className="pickup-mark weapon" />Add gun</span>
           <span><i className="pickup-mark shield" />Shield hits</span>
           <span><i className="pickup-mark fire" />Fast fire</span>
+          <span><i className="pickup-mark mud" />Mud terrain</span>
         </div>
       </section>
 
-      <div className="pixi-controls">WASD/arrows steer. Release to crawl. Space brakes. Shift dashes. Hold Q for circle tail, E for front arc.</div>
+      {store.phase === 'upgrade' && (
+        <section className="upgrade-panel" aria-label="Upgrade chamber">
+          <div>
+            <h2>Upgrade Chamber</h2>
+            <p>Spend delivered gold score before the core moves again.</p>
+          </div>
+          <div className="upgrade-options">
+            {store.upgradeChoices.map(choice => (
+              <button
+                key={choice.id}
+                type="button"
+                className="upgrade-card"
+                disabled={store.score < choice.cost}
+                onClick={() => buyUpgrade(choice.id)}
+              >
+                <span>{choice.title}</span>
+                <strong>{choice.cost}</strong>
+                <small>{choice.desc}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="pixi-controls">WASD/arrows steer. The head grinds mud into tunnels for the core; ground enemies use tunnels, drillers chew, air threats ignore terrain.</div>
     </main>
   );
 });

@@ -1,11 +1,25 @@
 import { angleTo, clamp, distance } from './math.ts';
-import type { FormationMode, PlayerInput, SnakePlayer, World } from './types.ts';
+import { loadCargoFromDugTerrain } from './cargo.ts';
+import { enemyMobility } from './director.ts';
+import {
+  coreTerrainPressure,
+  digTerrainAt,
+  getTerrainPathY,
+  hasSolidTerrainInDisc,
+  isTerrainSolidAtPoint,
+  terrainAwareEnemyAngle,
+} from './terrain.ts';
+import type { FormationMode, GameEvent, PlayerInput, SnakePlayer, World } from './types.ts';
 
 const PLAYER_ACCELERATION = 420;
 const PLAYER_DECELERATION = 560;
 const PLAYER_BRAKE_DECELERATION = 920;
 const FORMATION_MIN_SPACING = 0.55;
 const FORMATION_MAX_SPACING = 2.35;
+const PLAYER_DIG_POWER_PER_SECOND = 12;
+const CORE_DIG_POWER_PER_SECOND = 2.5;
+const DRILL_ENEMY_DIG_POWER_PER_SECOND = 5;
+const TERRAIN_CHEW_SPEED_FACTOR = 0.2;
 
 function findInput(inputs: PlayerInput[], playerId: string): PlayerInput {
   return inputs.find(input => input.playerId === playerId) ?? {
@@ -75,7 +89,7 @@ function preserveFormationSpacing(player: SnakePlayer, spacing: number) {
   }
 }
 
-export function stepPlayers(world: World, inputs: PlayerInput[], dt: number) {
+export function stepPlayers(world: World, inputs: PlayerInput[], dt: number, events: GameEvent[] = []) {
   const routeMaxX = world.config.width + world.config.routeLength;
   for (const player of world.players) {
     const input = findInput(inputs, player.id);
@@ -93,10 +107,27 @@ export function stepPlayers(world: World, inputs: PlayerInput[], dt: number) {
     player.formationMode = formation;
     player.angle += clamp(input.turn, -1, 1) * world.config.snakeTurnRate * dt;
     player.speed += Math.sign(speedDelta) * speedStep;
-    player.head.x += Math.cos(player.angle) * player.speed * dt;
-    player.head.y += Math.sin(player.angle) * player.speed * dt;
+    const digRadius = player.radius + world.config.terrainCellSize * 0.42 + world.upgrades.digRadiusBonus;
+    const fullStepX = Math.cos(player.angle) * player.speed * dt;
+    const fullStepY = Math.sin(player.angle) * player.speed * dt;
+    const chewingTerrain = hasSolidTerrainInDisc(world, player.head.x, player.head.y, digRadius)
+      || hasSolidTerrainInDisc(world, player.head.x + fullStepX, player.head.y + fullStepY, digRadius);
+    const terrainSpeedFactor = chewingTerrain ? TERRAIN_CHEW_SPEED_FACTOR : 1;
+    player.head.x += fullStepX * terrainSpeedFactor;
+    player.head.y += fullStepY * terrainSpeedFactor;
     player.head.x = clamp(player.head.x, 24, routeMaxX - 24);
     player.head.y = clamp(player.head.y, 24, world.config.height - 24);
+    const dug = digTerrainAt(
+      world,
+      player.head.x,
+      player.head.y,
+      digRadius,
+      PLAYER_DIG_POWER_PER_SECOND * dt,
+    );
+    if (dug.cells > 0 && input.playerId === player.id) {
+      events.push({ type: 'terrain_dug', playerId: player.id, cells: dug.cells });
+      loadCargoFromDugTerrain(player, dug.cells, dug.gold, world.upgrades.wagonCapacity, events);
+    }
     moveBody(player, world.config.segmentSpacing);
     applyFormation(world, player, formation, dt);
     if (formation !== 'follow') {
@@ -112,11 +143,27 @@ export function stepBuffs(world: World, dtMs: number) {
 }
 
 export function stepCore(world: World, dt: number) {
+  if (world.runPhase !== 'crawl') {
+    world.routeProgress = world.routeDistance / world.config.routeLength;
+    return;
+  }
+
   const routeEndX = world.config.width * 0.32 + world.config.routeLength;
-  world.core.x = Math.min(routeEndX, world.core.x + world.config.coreSpeed * dt);
-  const targetY = world.config.height * 0.5;
-  world.core.y += (targetY - world.core.y) * Math.min(1, dt * 1.5);
-  world.routeDistance = Math.min(world.config.routeLength, world.routeDistance + world.config.coreSpeed * dt);
+  const blocked = coreTerrainPressure(world);
+  const effectiveSpeed = world.config.coreSpeed * (blocked ? 0.16 : 1);
+  world.core.x = Math.min(routeEndX, world.core.x + effectiveSpeed * dt);
+  const targetY = getTerrainPathY(world, world.core.x + world.config.terrainCellSize * 2);
+  world.core.y += (targetY - world.core.y) * Math.min(1, dt * (blocked ? 0.55 : 1.8));
+  if (blocked) {
+    digTerrainAt(
+      world,
+      world.core.x + world.core.radius + world.config.terrainCellSize * 0.35,
+      world.core.y,
+      world.core.radius * 0.42,
+      CORE_DIG_POWER_PER_SECOND * dt,
+    );
+  }
+  world.routeDistance = Math.min(world.config.routeLength, world.routeDistance + effectiveSpeed * dt);
   world.routeProgress = world.routeDistance / world.config.routeLength;
 }
 
@@ -126,10 +173,24 @@ export function stepEnemies(world: World, dt: number, dtMs: number) {
       enemy.slowMs = Math.max(0, enemy.slowMs - dtMs);
       if (enemy.slowMs === 0) enemy.slowFactor = 1;
     }
-    const angle = angleTo(enemy, world.core);
+    const mobility = enemyMobility(enemy);
+    const drilling = mobility === 'drill' && isTerrainSolidAtPoint(world, enemy.x, enemy.y);
+    if (mobility === 'drill') {
+      digTerrainAt(
+        world,
+        enemy.x,
+        enemy.y,
+        enemy.radius + world.config.terrainCellSize * 0.32,
+        DRILL_ENEMY_DIG_POWER_PER_SECOND * dt,
+      );
+    }
+    const angle = mobility === 'ground'
+      ? terrainAwareEnemyAngle(world, { ...enemy, mobility })
+      : angleTo(enemy, world.core);
     const effectiveSpeed = enemy.speed * enemy.slowFactor;
-    enemy.vx = Math.cos(angle) * effectiveSpeed;
-    enemy.vy = Math.sin(angle) * effectiveSpeed;
+    const terrainFactor = drilling ? 0.42 : 1;
+    enemy.vx = Math.cos(angle) * effectiveSpeed * terrainFactor;
+    enemy.vy = Math.sin(angle) * effectiveSpeed * terrainFactor;
     enemy.x += enemy.vx * dt;
     enemy.y += enemy.vy * dt;
   }

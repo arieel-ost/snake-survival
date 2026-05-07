@@ -1,7 +1,10 @@
 import { angleDelta, angleTo, createRng, distance } from './math.ts';
 import { resolveEnemyBodyBlocks, resolveCoreHits, resolvePickups, stepEnemyWeapons, stepProjectiles, stepWeapons } from './combat.ts';
-import { random, spawnInitialEnemy, spawnInitialPickup, stepDirector } from './director.ts';
+import { resolveCargoDeposits } from './cargo.ts';
+import { makeEnemy, stepDirector } from './director.ts';
 import { stepBuffs, stepCore, stepEnemies, stepPlayers } from './movement.ts';
+import { generateTerrain, getTerrainPathY, openTerrainDisc, tickTerrain } from './terrain.ts';
+import { applyUpgradeChoice, maybeTriggerUpgradeStop } from './upgrades.ts';
 import type {
   AgentObservation,
   BodySegment,
@@ -11,8 +14,10 @@ import type {
   PlayerInput,
   ProjectileState,
   SnakePlayer,
+  TerrainCell,
   StepResult,
   TacticalObservation,
+  UpgradeChoice,
   World,
   WorldConfig,
   WorldSnapshot,
@@ -31,7 +36,16 @@ const DEFAULT_CONFIG: WorldConfig = {
   pickupSpawnBaseMs: 2600,
   maxEnemies: 9,
   maxPickups: 7,
+  terrainCellSize: 36,
+  upgradeStopsEnabled: false,
+  upgradeStopInterval: 1800,
+  survivalStopsEnabled: true,
+  survivalStopInterval: 860,
 };
+
+const OPENING_ENEMY_DELAY_MS = 7200;
+const OPENING_PICKUP_DELAY_MS = 850;
+const ANCHOR_CAVERN_RADIUS = 230;
 
 function cloneBody(body: BodySegment[]): BodySegment[] {
   return body.map(segment => ({ ...segment }));
@@ -47,6 +61,14 @@ function clonePickups(pickups: PickupState[]): PickupState[] {
 
 function cloneProjectiles(projectiles: ProjectileState[]): ProjectileState[] {
   return projectiles.map(projectile => ({ ...projectile }));
+}
+
+function cloneTerrain(terrain: TerrainCell[]): TerrainCell[] {
+  return terrain.map(cell => ({ ...cell }));
+}
+
+function cloneUpgradeChoices(choices: UpgradeChoice[]): UpgradeChoice[] {
+  return choices.map(choice => ({ ...choice }));
 }
 
 function clonePlayer(player: SnakePlayer): SnakePlayer {
@@ -76,12 +98,61 @@ function cleanupRunObjects(world: World) {
   world.projectiles = world.projectiles.filter(projectile => projectile.x > backLimit && projectile.y > -160 && projectile.y < world.config.height + 160);
 }
 
+function addOpeningEnemy(world: World) {
+  const x = world.core.x + world.config.width * 0.72;
+  world.enemies.push(makeEnemy('opening-chaser-0', 'chaser', x, getTerrainPathY(world, x), 0.72));
+}
+
+function addOpeningPickups(world: World) {
+  const player = world.players[0];
+  if (!player) return;
+
+  const specs: Array<{ kind: PickupState['kind']; offsetX: number; offsetY: number; weaponKind?: PickupState['weaponKind'] }> = [
+    { kind: 'food', offsetX: 78, offsetY: 0 },
+    { kind: 'shield', offsetX: 140, offsetY: -28 },
+    { kind: 'weapon', offsetX: 205, offsetY: 28, weaponKind: 'frost' },
+  ];
+
+  for (const [index, spec] of specs.entries()) {
+    const x = player.head.x + spec.offsetX;
+    world.pickups.push({
+      id: `opening-${spec.kind}-${index}`,
+      kind: spec.kind,
+      x,
+      y: getTerrainPathY(world, x) + spec.offsetY,
+      radius: 12,
+      weaponKind: spec.weaponKind,
+    });
+  }
+}
+
+function startSurvivalPhase(world: World, events: GameEvent[]) {
+  world.runPhase = 'survival';
+  world.survivalWave += 1;
+  world.survivalSpawnRemaining = 4 + world.survivalWave;
+  world.survivalClearMs = 0;
+  world.director.survivalSpawnMs = 250;
+  openTerrainDisc(world, world.core.x, world.core.y, ANCHOR_CAVERN_RADIUS);
+  events.push({ type: 'survival_start', wave: world.survivalWave });
+}
+
+function maybeStartSurvivalPhase(world: World, events: GameEvent[]) {
+  if (!world.config.survivalStopsEnabled || world.runPhase !== 'crawl' || world.pausedForUpgrade) return;
+  if (world.routeDistance < world.nextSurvivalDistance) return;
+  startSurvivalPhase(world, events);
+}
+
 export function createWorld(seed: number, configOverrides: Partial<WorldConfig> = {}): World {
   const config = { ...DEFAULT_CONFIG, ...configOverrides };
   const rng = createRng(seed);
+  const { terrain, terrainPath } = generateTerrain(rng, config);
+  const coreStartX = config.width * 0.32;
+  const coreStartCellX = Math.floor(coreStartX / config.terrainCellSize);
+  const coreStartCellY = terrainPath[coreStartCellX] ?? Math.floor(config.height / config.terrainCellSize / 2);
+  const coreStartY = coreStartCellY * config.terrainCellSize + config.terrainCellSize / 2;
   const core = {
-    x: config.width * 0.32,
-    y: config.height * 0.5,
+    x: coreStartX,
+    y: coreStartY,
     hp: 10,
     maxHp: 10,
     radius: 24,
@@ -114,9 +185,25 @@ export function createWorld(seed: number, configOverrides: Partial<WorldConfig> 
     enemies: [],
     pickups: [],
     projectiles: [],
+    terrain,
+    terrainPath,
+    runPhase: 'crawl',
+    nextSurvivalDistance: config.survivalStopInterval,
+    survivalWave: 0,
+    survivalSpawnRemaining: 0,
+    survivalClearMs: 0,
+    pausedForUpgrade: false,
+    nextUpgradeDistance: config.upgradeStopInterval,
+    upgradeChoices: [],
+    upgrades: {
+      wagonCapacity: 3,
+      digRadiusBonus: 0,
+      depositRadiusBonus: 0,
+    },
     director: {
-      enemySpawnMs: 1000,
-      pickupSpawnMs: 1400,
+      enemySpawnMs: OPENING_ENEMY_DELAY_MS,
+      pickupSpawnMs: OPENING_PICKUP_DELAY_MS,
+      survivalSpawnMs: 0,
       spawnSerial: 0,
     },
     score: 0,
@@ -125,15 +212,10 @@ export function createWorld(seed: number, configOverrides: Partial<WorldConfig> 
   };
 
   if (config.spawnInitialThreats) {
-    world.enemies = [spawnInitialEnemy(rng, config, 0), spawnInitialEnemy(rng, config, 1), spawnInitialEnemy(rng, config, 2)];
-    world.pickups = [
-      spawnInitialPickup(rng, config, 0),
-      spawnInitialPickup(rng, config, 1),
-      spawnInitialPickup(rng, config, 2),
-    ];
+    addOpeningEnemy(world);
+    addOpeningPickups(world);
   }
 
-  world.rngState = rng.getState();
   return world;
 }
 
@@ -141,12 +223,23 @@ export function stepWorld(world: World, inputs: PlayerInput[], dtMs: number): St
   const dt = Math.min(0.05, Math.max(0, dtMs / 1000));
   const events: GameEvent[] = [];
 
+  if (world.pausedForUpgrade) {
+    return {
+      events,
+      snapshot: getSnapshot(world),
+    };
+  }
+
   world.tick += 1;
   world.timeMs += dtMs;
+  tickTerrain(world, dtMs);
   stepBuffs(world, dtMs);
   stepCore(world, dt);
-  stepDirector(world, dtMs);
-  stepPlayers(world, inputs, dt);
+  maybeStartSurvivalPhase(world, events);
+  stepDirector(world, dtMs, events);
+  resolveCargoDeposits(world, events);
+  stepPlayers(world, inputs, dt, events);
+  resolveCargoDeposits(world, events);
   resolvePickups(world, events);
   stepEnemies(world, dt, dtMs);
   stepEnemyWeapons(world, dtMs);
@@ -155,11 +248,16 @@ export function stepWorld(world: World, inputs: PlayerInput[], dtMs: number): St
   resolveCoreHits(world, events);
   resolveEnemyBodyBlocks(world, events);
   cleanupRunObjects(world);
+  maybeTriggerUpgradeStop(world, events);
 
   return {
     events,
     snapshot: getSnapshot(world),
   };
+}
+
+export function applyUpgrade(world: World, choiceId: string) {
+  return applyUpgradeChoice(world, choiceId);
 }
 
 export function getSnapshot(world: World): WorldSnapshot {
@@ -175,6 +273,17 @@ export function getSnapshot(world: World): WorldSnapshot {
     enemies: cloneEnemies(world.enemies),
     pickups: clonePickups(world.pickups),
     projectiles: cloneProjectiles(world.projectiles),
+    terrain: cloneTerrain(world.terrain),
+    terrainPath: [...world.terrainPath],
+    runPhase: world.runPhase,
+    nextSurvivalDistance: world.nextSurvivalDistance,
+    survivalWave: world.survivalWave,
+    survivalSpawnRemaining: world.survivalSpawnRemaining,
+    survivalClearMs: world.survivalClearMs,
+    pausedForUpgrade: world.pausedForUpgrade,
+    nextUpgradeDistance: world.nextUpgradeDistance,
+    upgradeChoices: cloneUpgradeChoices(world.upgradeChoices),
+    upgrades: { ...world.upgrades },
     director: { ...world.director },
     score: world.score,
     routeDistance: world.routeDistance,
@@ -193,6 +302,17 @@ export function applySnapshot(world: World, snapshot: WorldSnapshot) {
   world.enemies = cloneEnemies(snapshot.enemies);
   world.pickups = clonePickups(snapshot.pickups);
   world.projectiles = cloneProjectiles(snapshot.projectiles);
+  world.terrain = cloneTerrain(snapshot.terrain);
+  world.terrainPath = [...snapshot.terrainPath];
+  world.runPhase = snapshot.runPhase;
+  world.nextSurvivalDistance = snapshot.nextSurvivalDistance;
+  world.survivalWave = snapshot.survivalWave;
+  world.survivalSpawnRemaining = snapshot.survivalSpawnRemaining;
+  world.survivalClearMs = snapshot.survivalClearMs;
+  world.pausedForUpgrade = snapshot.pausedForUpgrade;
+  world.nextUpgradeDistance = snapshot.nextUpgradeDistance;
+  world.upgradeChoices = cloneUpgradeChoices(snapshot.upgradeChoices);
+  world.upgrades = { ...snapshot.upgrades };
   world.director = { ...snapshot.director };
   world.score = snapshot.score;
   world.routeDistance = snapshot.routeDistance;

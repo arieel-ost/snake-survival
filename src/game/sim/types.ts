@@ -26,12 +26,18 @@ export type WorldConfig = {
   pickupSpawnBaseMs: number;
   maxEnemies: number;
   maxPickups: number;
+  terrainCellSize: number;
+  upgradeStopsEnabled: boolean;
+  upgradeStopInterval: number;
+  survivalStopsEnabled: boolean;
+  survivalStopInterval: number;
 };
 
 export type RunDirector = {
   enemySpawnMs: number;
   pickupSpawnMs: number;
   spawnSerial: number;
+  survivalSpawnMs: number;
 };
 
 export type CoreState = Vec2 & {
@@ -43,8 +49,25 @@ export type CoreState = Vec2 & {
 export type BodySegment = Vec2 & {
   radius: number;
   weapon?: WeaponInstance | null;
+  cargoGold?: number;
   hp: number;
   maxHp: number;
+};
+
+export type UpgradeKind = 'wagonCapacity' | 'digRadius' | 'depositRange' | 'coreRepair' | 'coreFortify';
+
+export type UpgradeChoice = {
+  id: string;
+  kind: UpgradeKind;
+  title: string;
+  desc: string;
+  cost: number;
+};
+
+export type UpgradeState = {
+  wagonCapacity: number;
+  digRadiusBonus: number;
+  depositRadiusBonus: number;
 };
 
 export type WeaponKind = 'pea' | 'frost' | 'laser' | 'kanone' | 'blitz' | 'rakete';
@@ -74,6 +97,7 @@ export type SnakePlayer = {
 export type EnemyState = Vec2 & {
   id: string;
   kind: 'chaser' | 'shooter' | 'brute' | 'schwarm' | 'bomber' | 'geist' | 'splitter';
+  mobility?: 'ground' | 'air' | 'drill';
   vx: number;
   vy: number;
   hp: number;
@@ -111,6 +135,15 @@ export type ProjectileState = Vec2 & {
   targetId?: string;
 };
 
+export type TerrainCell = {
+  x: number;
+  y: number;
+  solid: boolean;
+  hardness: number;
+  freshMs: number;
+  gold?: number;
+};
+
 export type GameEvent =
   | { type: 'pickup_collected'; playerId: string; pickupId: string }
   | { type: 'weapon_mounted'; playerId: string; pickupId: string; weaponKind: WeaponKind }
@@ -121,7 +154,16 @@ export type GameEvent =
   | { type: 'body_segment_destroyed'; playerId: string; segmentIndex: number; hadWeapon: boolean }
   | { type: 'weapon_lost'; playerId: string; weaponKind: WeaponKind }
   | { type: 'core_damaged'; enemyId: string; damage: number }
-  | { type: 'enemy_blocked'; enemyId: string; playerId: string };
+  | { type: 'enemy_blocked'; enemyId: string; playerId: string }
+  | { type: 'terrain_dug'; playerId: string; cells: number }
+  | { type: 'gold_loaded'; playerId: string; amount: number }
+  | { type: 'gold_deposited'; playerId: string; amount: number; score: number }
+  | { type: 'survival_start'; wave: number }
+  | { type: 'survival_clear'; wave: number }
+  | { type: 'upgrade_stop' }
+  | { type: 'upgrade_bought'; kind: UpgradeKind; cost: number };
+
+export type RunPhase = 'crawl' | 'survival';
 
 export type World = {
   seed: number;
@@ -134,6 +176,17 @@ export type World = {
   enemies: EnemyState[];
   pickups: PickupState[];
   projectiles: ProjectileState[];
+  terrain: TerrainCell[];
+  terrainPath: number[];
+  runPhase: RunPhase;
+  nextSurvivalDistance: number;
+  survivalWave: number;
+  survivalSpawnRemaining: number;
+  survivalClearMs: number;
+  pausedForUpgrade: boolean;
+  nextUpgradeDistance: number;
+  upgradeChoices: UpgradeChoice[];
+  upgrades: UpgradeState;
   director: RunDirector;
   score: number;
   routeDistance: number;
@@ -158,6 +211,17 @@ export type WorldSnapshot = {
   enemies: EnemySnapshot[];
   pickups: PickupSnapshot[];
   projectiles: ProjectileSnapshot[];
+  terrain: TerrainCell[];
+  terrainPath: number[];
+  runPhase: RunPhase;
+  nextSurvivalDistance: number;
+  survivalWave: number;
+  survivalSpawnRemaining: number;
+  survivalClearMs: number;
+  pausedForUpgrade: boolean;
+  nextUpgradeDistance: number;
+  upgradeChoices: UpgradeChoice[];
+  upgrades: UpgradeState;
   director: RunDirector;
   score: number;
   routeDistance: number;

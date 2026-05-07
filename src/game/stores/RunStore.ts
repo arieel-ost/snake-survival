@@ -1,8 +1,9 @@
 import { makeAutoObservable } from 'mobx';
-import type { FormationMode, GameEvent, World } from '../sim/types.ts';
+import { cargoCapacityOnPlayer, cargoOnPlayer } from '../sim/cargo.ts';
+import type { FormationMode, GameEvent, RunPhase, UpgradeChoice, World } from '../sim/types.ts';
 
 export class RunStore {
-  phase: 'ready' | 'playing' | 'gameover' | 'complete' = 'ready';
+  phase: 'ready' | 'playing' | 'upgrade' | 'gameover' | 'complete' = 'ready';
   score = 0;
   coreHp = 10;
   coreMaxHp = 10;
@@ -13,9 +14,20 @@ export class RunStore {
   pickups = 0;
   weapons = 0;
   projectiles = 0;
+  solidTerrain = 0;
+  openTerrain = 0;
+  cargoGold = 0;
+  cargoCapacity = 0;
+  upgradeChoices: UpgradeChoice[] = [];
+  wagonCapacity = 3;
+  digRadiusBonus = 0;
+  depositRadiusBonus = 0;
   shieldStacks = 0;
   fireSpeedMs = 0;
   formationMode: FormationMode = 'follow';
+  runPhase: RunPhase = 'crawl';
+  survivalWave = 0;
+  survivalRemaining = 0;
   latestEvent = 'Press movement to start';
 
   constructor() {
@@ -39,11 +51,22 @@ export class RunStore {
     this.enemies = world.enemies.length;
     this.pickups = world.pickups.length;
     this.projectiles = world.projectiles.length;
+    this.solidTerrain = world.terrain.filter(cell => cell.solid).length;
+    this.openTerrain = world.terrain.length - this.solidTerrain;
     const player = world.players[0];
     this.weapons = player?.body.filter(segment => segment.weapon).length ?? 0;
+    this.cargoGold = player ? cargoOnPlayer(player) : 0;
+    this.cargoCapacity = player ? this.cargoGold + cargoCapacityOnPlayer(player, world.upgrades.wagonCapacity) : 0;
+    this.upgradeChoices = [...world.upgradeChoices];
+    this.wagonCapacity = world.upgrades.wagonCapacity;
+    this.digRadiusBonus = world.upgrades.digRadiusBonus;
+    this.depositRadiusBonus = world.upgrades.depositRadiusBonus;
     this.shieldStacks = player?.buffs.shieldStacks ?? 0;
     this.fireSpeedMs = player?.buffs.fireSpeedMs ?? 0;
     this.formationMode = player?.formationMode ?? 'follow';
+    this.runPhase = world.runPhase;
+    this.survivalWave = world.survivalWave;
+    this.survivalRemaining = world.survivalSpawnRemaining;
 
     const lastEvent = events.at(-1);
     if (lastEvent?.type === 'pickup_collected') {
@@ -66,9 +89,25 @@ export class RunStore {
       this.latestEvent = lastEvent.hadWeapon ? 'Segment lost (weapon destroyed!)' : 'Segment destroyed';
     } else if (lastEvent?.type === 'weapon_lost') {
       this.latestEvent = `${lastEvent.weaponKind} lost!`;
+    } else if (lastEvent?.type === 'terrain_dug') {
+      this.latestEvent = `Dug ${lastEvent.cells} mud`;
+    } else if (lastEvent?.type === 'gold_loaded') {
+      this.latestEvent = `Loaded ${lastEvent.amount} gold`;
+    } else if (lastEvent?.type === 'gold_deposited') {
+      this.latestEvent = `Gold delivered +${lastEvent.score}`;
+    } else if (lastEvent?.type === 'survival_start') {
+      this.latestEvent = `Anchor pulse ${lastEvent.wave}`;
+    } else if (lastEvent?.type === 'survival_clear') {
+      this.latestEvent = `Anchor cleared ${lastEvent.wave}`;
+    } else if (lastEvent?.type === 'upgrade_stop') {
+      this.latestEvent = 'Upgrade chamber';
+    } else if (lastEvent?.type === 'upgrade_bought') {
+      this.latestEvent = `${lastEvent.kind} upgraded`;
     }
 
-    if (world.core.hp <= 0) {
+    if (world.pausedForUpgrade) {
+      this.phase = 'upgrade';
+    } else if (world.core.hp <= 0) {
       this.phase = 'gameover';
       this.latestEvent = 'Core lost';
     } else if (world.routeProgress >= 1) {
@@ -89,9 +128,20 @@ export class RunStore {
     this.pickups = 0;
     this.weapons = 0;
     this.projectiles = 0;
+    this.solidTerrain = 0;
+    this.openTerrain = 0;
+    this.cargoGold = 0;
+    this.cargoCapacity = 0;
+    this.upgradeChoices = [];
+    this.wagonCapacity = 3;
+    this.digRadiusBonus = 0;
+    this.depositRadiusBonus = 0;
     this.shieldStacks = 0;
     this.fireSpeedMs = 0;
     this.formationMode = 'follow';
+    this.runPhase = 'crawl';
+    this.survivalWave = 0;
+    this.survivalRemaining = 0;
     this.latestEvent = 'Press movement to start';
   }
 }

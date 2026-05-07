@@ -1,7 +1,10 @@
 import { createRng } from './math.ts';
-import type { EnemyState, PickupState, WeaponKind, World, WorldConfig } from './types.ts';
+import { findTerrainSpawn } from './terrain.ts';
+import type { EnemyState, GameEvent, PickupState, WeaponKind, World, WorldConfig } from './types.ts';
 
 const WEAPON_POOL: WeaponKind[] = ['pea', 'frost', 'laser', 'kanone', 'blitz', 'rakete'];
+const OPENING_RAMP_MS = 30000;
+const SURVIVAL_CLEAR_GRACE_MS = 800;
 
 export function random(world: World) {
   const rng = createRng(world.rngState);
@@ -10,15 +13,19 @@ export function random(world: World) {
   return value;
 }
 
-const ENEMY_STATS: Record<EnemyState['kind'], { hp: number; speed: number; radius: number; fireCooldownMs: number }> = {
-  chaser:   { hp: 2, speed: 68, radius: 13, fireCooldownMs: 0 },
-  shooter:  { hp: 3, speed: 34, radius: 14, fireCooldownMs: 800 },
-  brute:    { hp: 7, speed: 36, radius: 18, fireCooldownMs: 0 },
-  schwarm:  { hp: 1, speed: 96, radius: 9,  fireCooldownMs: 0 },
-  bomber:   { hp: 4, speed: 52, radius: 16, fireCooldownMs: 0 },
-  geist:    { hp: 2, speed: 44, radius: 12, fireCooldownMs: 0 },
-  splitter: { hp: 4, speed: 42, radius: 16, fireCooldownMs: 0 },
+const ENEMY_STATS: Record<EnemyState['kind'], { hp: number; speed: number; radius: number; fireCooldownMs: number; mobility: EnemyState['mobility'] }> = {
+  chaser:   { hp: 2, speed: 68, radius: 13, fireCooldownMs: 0,   mobility: 'ground' },
+  shooter:  { hp: 3, speed: 34, radius: 14, fireCooldownMs: 800, mobility: 'ground' },
+  brute:    { hp: 7, speed: 36, radius: 18, fireCooldownMs: 0,   mobility: 'drill' },
+  schwarm:  { hp: 1, speed: 96, radius: 9,  fireCooldownMs: 0,   mobility: 'ground' },
+  bomber:   { hp: 4, speed: 52, radius: 16, fireCooldownMs: 0,   mobility: 'air' },
+  geist:    { hp: 2, speed: 44, radius: 12, fireCooldownMs: 0,   mobility: 'air' },
+  splitter: { hp: 4, speed: 42, radius: 16, fireCooldownMs: 0,   mobility: 'ground' },
 };
+
+export function enemyMobility(enemy: Pick<EnemyState, 'kind' | 'mobility'>) {
+  return enemy.mobility ?? ENEMY_STATS[enemy.kind].mobility;
+}
 
 export function makeEnemy(
   id: string,
@@ -31,6 +38,7 @@ export function makeEnemy(
   return {
     id,
     kind,
+    mobility: stats.mobility,
     x,
     y,
     vx: 0,
@@ -54,6 +62,7 @@ export function spawnInitialEnemy(rng: ReturnType<typeof createRng>, config: Wor
   return {
     id: `enemy-${index}`,
     kind,
+    mobility: ENEMY_STATS[kind].mobility,
     x: config.width * (0.72 + rng.next() * 0.2),
     y,
     vx: 0,
@@ -81,6 +90,8 @@ export function spawnInitialPickup(rng: ReturnType<typeof createRng>, config: Wo
 }
 
 function pickDirectorEnemyKind(world: World): EnemyState['kind'] {
+  if (world.timeMs < OPENING_RAMP_MS) return 'chaser';
+
   const difficulty = Math.min(1, world.routeDistance / 8000);
   const roll = random(world);
   if (difficulty > 0.3 && roll > 0.92) return 'splitter';
@@ -100,37 +111,92 @@ function pickDirectorPickupKind(world: World): PickupState['kind'] {
   return 'food';
 }
 
-function spawnDirectedEnemy(world: World) {
+export function spawnDirectedEnemy(world: World) {
   const serial = world.director.spawnSerial++;
   const kind = pickDirectorEnemyKind(world);
   const difficulty = Math.min(1, world.routeDistance / 9000);
-  const x = world.core.x + world.config.width * (0.72 + random(world) * 0.28);
-  const y = 56 + random(world) * (world.config.height - 112);
-  world.enemies.push(makeEnemy(`enemy-run-${serial}`, kind, x, y, 1 + difficulty * 0.28));
+  const mobility = ENEMY_STATS[kind].mobility;
+  const spawn = findTerrainSpawn(world, mobility, () => random(world));
+  if (!spawn) {
+    const fallback = findTerrainSpawn(world, 'drill', () => random(world));
+    if (!fallback) return;
+    world.enemies.push(makeEnemy(`enemy-run-${serial}`, 'brute', fallback.x, fallback.y, 1 + difficulty * 0.28));
+    return;
+  }
+  world.enemies.push(makeEnemy(`enemy-run-${serial}`, kind, spawn.x, spawn.y, 1 + difficulty * 0.28));
 }
 
-function spawnDirectedPickup(world: World) {
+function pickSurvivalEnemyKind(world: World): EnemyState['kind'] {
+  const wave = world.survivalWave;
+  const roll = random(world);
+  if (wave >= 3 && roll > 0.84) return 'bomber';
+  if (wave >= 2 && roll > 0.72) return 'shooter';
+  if (roll > 0.62) return 'schwarm';
+  return 'chaser';
+}
+
+function spawnSurvivalEnemy(world: World) {
+  const serial = world.director.spawnSerial++;
+  const kind = pickSurvivalEnemyKind(world);
+  const lanes = [0, Math.PI, Math.PI * 0.5, Math.PI * 1.5];
+  const angle = lanes[serial % lanes.length] + (random(world) - 0.5) * 0.34;
+  const radius = 300 + random(world) * 80;
+  const x = world.core.x + Math.cos(angle) * radius;
+  const y = Math.max(42, Math.min(world.config.height - 42, world.core.y + Math.sin(angle) * radius));
+  const difficulty = Math.min(0.65, world.survivalWave * 0.08 + world.routeDistance / 25000);
+  world.enemies.push(makeEnemy(`anchor-${world.survivalWave}-${serial}`, kind, x, y, 0.68 + difficulty));
+}
+
+export function spawnDirectedPickup(world: World) {
   const serial = world.director.spawnSerial++;
   const kind = pickDirectorPickupKind(world);
+  const spawn = findTerrainSpawn(world, 'ground', () => random(world))
+    ?? findTerrainSpawn(world, 'air', () => random(world));
+  if (!spawn) return;
   world.pickups.push({
     id: `${kind}-run-${serial}`,
     kind,
-    x: world.core.x + world.config.width * (0.45 + random(world) * 0.42),
-    y: 64 + random(world) * (world.config.height - 128),
+    x: spawn.x,
+    y: spawn.y,
     radius: 12,
     weaponKind: kind === 'weapon' ? WEAPON_POOL[Math.floor(random(world) * WEAPON_POOL.length)] : undefined,
   });
 }
 
-export function stepDirector(world: World, dtMs: number) {
+export function stepDirector(world: World, dtMs: number, events: GameEvent[] = []) {
+  if (world.runPhase === 'survival') {
+    world.director.survivalSpawnMs -= dtMs;
+    if (world.survivalSpawnRemaining > 0 && world.director.survivalSpawnMs <= 0) {
+      spawnSurvivalEnemy(world);
+      world.survivalSpawnRemaining -= 1;
+      world.director.survivalSpawnMs = 620 + random(world) * 420;
+    }
+
+    if (world.survivalSpawnRemaining <= 0 && world.enemies.length === 0) {
+      world.survivalClearMs += dtMs;
+      if (world.survivalClearMs >= SURVIVAL_CLEAR_GRACE_MS) {
+        events.push({ type: 'survival_clear', wave: world.survivalWave });
+        world.runPhase = 'crawl';
+        world.survivalClearMs = 0;
+        world.nextSurvivalDistance += world.config.survivalStopInterval;
+      }
+    } else {
+      world.survivalClearMs = 0;
+    }
+    return;
+  }
+
   const difficulty = Math.min(1, world.routeDistance / 10000);
+  const openingRamp = world.timeMs < OPENING_RAMP_MS;
+  const enemyLimit = openingRamp ? Math.min(3, world.config.maxEnemies) : world.config.maxEnemies;
   world.director.enemySpawnMs -= dtMs;
   world.director.pickupSpawnMs -= dtMs;
 
-  if (world.director.enemySpawnMs <= 0 && world.enemies.length < world.config.maxEnemies) {
+  if (world.director.enemySpawnMs <= 0 && world.enemies.length < enemyLimit) {
     spawnDirectedEnemy(world);
     const jitter = 0.75 + random(world) * 0.55;
-    world.director.enemySpawnMs = world.config.enemySpawnBaseMs * jitter * (1 - difficulty * 0.35);
+    const openingMultiplier = openingRamp ? 1.85 : 1;
+    world.director.enemySpawnMs = world.config.enemySpawnBaseMs * jitter * openingMultiplier * (1 - difficulty * 0.35);
   }
 
   if (world.director.pickupSpawnMs <= 0 && world.pickups.length < world.config.maxPickups) {

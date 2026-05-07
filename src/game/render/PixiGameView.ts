@@ -2,6 +2,7 @@ import { Application, Container, Graphics, Sprite } from 'pixi.js';
 import { createCamera, updateCamera, worldToScreen, type CameraState } from './camera.ts';
 import { createTextureAtlas, type TextureAtlas } from './TextureAtlas.ts';
 import { SpriteRegistry } from './SpriteRegistry.ts';
+import { enemyMobility } from '../sim/director.ts';
 import type { EnemyState, PickupState, ProjectileState, SnakePlayer, World } from '../sim/types.ts';
 
 const VIEW_W = 960;
@@ -68,6 +69,7 @@ export class PixiGameView {
     this.bgLayer.clear();
     this.fxLayer.clear();
     this.drawBackground(world);
+    this.drawTerrain(world);
     this.drawRoute(world);
     this.drawFormationGuide(world);
     this.renderPickups(world.pickups);
@@ -82,7 +84,7 @@ export class PixiGameView {
 
   private drawBackground(world: World) {
     const g = this.bgLayer;
-    g.rect(0, 0, VIEW_W, VIEW_H).fill(0x0c1116);
+    g.rect(0, 0, VIEW_W, VIEW_H).fill(0x080d0f);
 
     const offset = -((this.camera.x * 0.08) % 120);
     for (let x = offset; x < VIEW_W + 120; x += 120) {
@@ -90,12 +92,66 @@ export class PixiGameView {
     }
 
     const horizon = VIEW_H * 0.5 - (world.core.y - this.camera.y - VIEW_H * 0.5) * 0.05;
-    g.rect(0, horizon - 82, VIEW_W, 164).fill({ color: 0x111b23, alpha: 0.74 });
+    g.rect(0, horizon - 94, VIEW_W, 188).fill({ color: 0x101a16, alpha: 0.86 });
+  }
+
+  private drawTerrain(world: World) {
+    const g = this.bgLayer;
+    const size = world.config.terrainCellSize;
+    const cameraLeft = this.camera.x - 80;
+    const cameraRight = this.camera.x + VIEW_W + 80;
+
+    for (const cell of world.terrain) {
+      const wx = cell.x * size;
+      if (wx + size < cameraLeft || wx > cameraRight) continue;
+      const wy = cell.y * size;
+      const screen = worldToScreen(this.camera, wx, wy);
+      if (screen.y + size < -40 || screen.y > VIEW_H + 40) continue;
+
+      if (!cell.solid) {
+        if (cell.freshMs <= 0) continue;
+        const alpha = 0.08 + 0.18 * (cell.freshMs / 520);
+        g.rect(screen.x + 2, screen.y + 2, size - 4, size - 4)
+          .fill({ color: 0xb06f3a, alpha });
+        continue;
+      }
+
+      const shade = (cell.x * 19 + cell.y * 31) % 5;
+      const fill = [0x312014, 0x3b2516, 0x442a18, 0x362318, 0x2b2018][shade];
+      g.rect(screen.x, screen.y, size + 1, size + 1).fill(fill);
+      g.rect(screen.x + 3, screen.y + 3, size - 6, size - 6)
+        .stroke({ color: 0x6b4327, width: 1, alpha: 0.26 });
+      if ((cell.gold ?? 0) > 0) {
+        g.circle(screen.x + size * 0.5, screen.y + size * 0.5, Math.min(8, 3 + (cell.gold ?? 0) * 0.7))
+          .fill({ color: 0xffc94a, alpha: 0.78 });
+        g.circle(screen.x + size * 0.5, screen.y + size * 0.5, Math.min(11, 5 + (cell.gold ?? 0) * 0.75))
+          .stroke({ color: 0xfff0a4, width: 1.5, alpha: 0.5 });
+      }
+      if (cell.freshMs > 0) {
+        const crackAlpha = 0.22 + Math.min(0.35, cell.freshMs / 900);
+        g.moveTo(screen.x + size * 0.25, screen.y + size * 0.34)
+          .lineTo(screen.x + size * 0.48, screen.y + size * 0.52)
+          .lineTo(screen.x + size * 0.42, screen.y + size * 0.74)
+          .stroke({ color: 0xe0a86b, width: 2, alpha: crackAlpha });
+      }
+      if ((cell.x + cell.y) % 7 === 0) {
+        g.moveTo(screen.x + size * 0.22, screen.y + size * 0.25)
+          .lineTo(screen.x + size * 0.68, screen.y + size * 0.62)
+          .stroke({ color: 0x91603a, width: 1.5, alpha: 0.24 });
+      }
+    }
   }
 
   private drawRoute(world: World) {
     const g = this.bgLayer;
     const center = worldToScreen(this.camera, world.core.x, world.core.y);
+    if (world.runPhase === 'survival') {
+      g.circle(center.x, center.y, 172)
+        .stroke({ color: 0xf3d66b, width: 3, alpha: 0.32 });
+      g.circle(center.x, center.y, 208)
+        .stroke({ color: 0xf3a35b, width: 2, alpha: 0.18 });
+    }
+
     g.moveTo(0, center.y - 74)
       .lineTo(VIEW_W, center.y - 94)
       .stroke({ color: 0x6a8a96, width: 2, alpha: 0.26 });
@@ -175,6 +231,18 @@ export class PixiGameView {
       g.circle(pos.x, pos.y, segment.radius).fill(baseColor);
       g.circle(pos.x, pos.y, segment.radius).stroke({ color: ringColor, width: 2 });
 
+      const cargo = segment.cargoGold ?? 0;
+      if (cargo > 0) {
+        const stackWidth = 5 * cargo + 3;
+        const x = pos.x - stackWidth / 2;
+        const y = pos.y - 4;
+        g.rect(x - 2, y - 2, stackWidth + 4, 8).fill({ color: 0x4b3212, alpha: 0.88 });
+        for (let cargoIndex = 0; cargoIndex < cargo; cargoIndex++) {
+          g.rect(x + cargoIndex * 5, y, 4, 4).fill(0xffcf4a);
+          g.rect(x + cargoIndex * 5, y, 4, 4).stroke({ color: 0xfff2a0, width: 1, alpha: 0.75 });
+        }
+      }
+
       if (segment.weapon) {
         const weaponColor = WEAPON_COLORS[segment.weapon.kind] ?? 0x7be66f;
         const barrelLen = segment.weapon.kind === 'rakete' ? 16 : segment.weapon.kind === 'kanone' ? 15 : 13;
@@ -236,6 +304,20 @@ export class PixiGameView {
       sprite.texture = this.atlas!.enemies[enemy.kind];
       sprite.position.set(pos.x, pos.y);
       sprite.visible = true;
+      const mobility = enemyMobility(enemy);
+      if (mobility === 'air') {
+        g.circle(pos.x, pos.y + enemy.radius * 0.65, enemy.radius * 0.74)
+          .fill({ color: 0x1a2428, alpha: 0.42 });
+        g.circle(pos.x, pos.y - enemy.radius * 0.35, enemy.radius + 5)
+          .stroke({ color: 0x98d8ff, width: 2, alpha: 0.42 });
+      } else if (mobility === 'drill') {
+        g.moveTo(pos.x, pos.y - enemy.radius - 7)
+          .lineTo(pos.x + enemy.radius * 0.78, pos.y)
+          .lineTo(pos.x, pos.y + enemy.radius + 7)
+          .lineTo(pos.x - enemy.radius * 0.78, pos.y)
+          .lineTo(pos.x, pos.y - enemy.radius - 7)
+          .stroke({ color: 0xc88842, width: 2, alpha: 0.62 });
+      }
 
       // Slow ring
       if (enemy.slowMs > 0) {

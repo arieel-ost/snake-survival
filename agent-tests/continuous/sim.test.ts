@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  enemyMobility,
+} from '../../src/game/sim/director.ts';
+import {
   applySnapshot,
+  applyUpgrade,
   createWorld,
   getObservation,
   getSnapshot,
   stepWorld,
 } from '../../src/game/sim/world.ts';
+import { cargoOnPlayer } from '../../src/game/sim/cargo.ts';
+import { hasGroundPathToCore, terrainCellAtPoint } from '../../src/game/sim/terrain.ts';
 import type { PlayerInput, WorldSnapshot } from '../../src/game/sim/types.ts';
 
 function step(world = createWorld(123), input: Partial<PlayerInput> = {}) {
@@ -16,6 +22,13 @@ function step(world = createWorld(123), input: Partial<PlayerInput> = {}) {
     throttle: 1,
     ...input,
   }], 100);
+}
+
+function openAllTerrain(world: ReturnType<typeof createWorld>) {
+  for (const cell of world.terrain) {
+    cell.solid = false;
+    cell.hardness = 0;
+  }
 }
 
 test('creates deterministic continuous worlds from a seed', () => {
@@ -39,6 +52,7 @@ test('moves the snake head continuously and advances route progress', () => {
 
 test('lets the snake travel beyond the initial viewport while escorting the route', () => {
   const world = createWorld(8);
+  openAllTerrain(world);
 
   for (let i = 0; i < 520; i++) {
     step(world, { throttle: 1 });
@@ -49,7 +63,8 @@ test('lets the snake travel beyond the initial viewport while escorting the rout
 });
 
 test('caps core travel when the route is complete', () => {
-  const world = createWorld(10, { routeLength: 2200 });
+  const world = createWorld(10, { routeLength: 2200, survivalStopsEnabled: false });
+  openAllTerrain(world);
   const routeEndX = world.core.x + world.config.routeLength;
 
   for (let i = 0; i < 2000; i++) {
@@ -393,6 +408,276 @@ test('ongoing director keeps pickups available through longer runs', () => {
   assert.ok(world.pickups.some(pickup => pickup.x > world.core.x));
 });
 
+test('opening thirty seconds start with light pressure and nearby help', () => {
+  const world = createWorld(39);
+
+  assert.ok(world.enemies.length <= 1);
+  assert.ok(world.enemies.every(enemy => enemyMobility(enemy) === 'ground'));
+  assert.ok(world.enemies.every(enemy => enemy.kind === 'chaser'));
+  assert.ok(world.pickups.length >= 3);
+  assert.ok(world.pickups.some(pickup => pickup.kind === 'food'));
+  assert.ok(world.pickups.some(pickup => pickup.kind === 'shield'));
+  assert.ok(world.pickups.every(pickup => pickup.x - world.players[0].head.x < 260));
+});
+
+test('opening director delays heavy pressure during the first thirty seconds', () => {
+  const world = createWorld(40);
+
+  for (let i = 0; i < 300; i++) {
+    step(world, { throttle: 0 });
+  }
+
+  assert.ok(world.enemies.length <= 3);
+  assert.ok(world.enemies.every(enemy => enemy.kind !== 'brute' && enemy.kind !== 'shooter'));
+  assert.ok(world.enemies.every(enemy => enemyMobility(enemy) === 'ground'));
+});
+
+test('crawl phase switches to an anchor survival phase at the destination', () => {
+  const world = createWorld(41, {
+    spawnInitialThreats: false,
+    survivalStopInterval: 1,
+    upgradeStopsEnabled: false,
+  });
+
+  const result = step(world, { throttle: 0 });
+
+  assert.equal(world.runPhase, 'survival');
+  assert.equal(world.survivalWave, 1);
+  assert.ok(world.survivalSpawnRemaining > 0);
+  assert.ok(result.events.some(event => event.type === 'survival_start' && event.wave === 1));
+});
+
+test('anchor survival phase stops core crawl and spawns from multiple directions', () => {
+  const world = createWorld(42, {
+    spawnInitialThreats: false,
+    survivalStopInterval: 1,
+    upgradeStopsEnabled: false,
+  });
+  openAllTerrain(world);
+  step(world, { throttle: 0 });
+  const coreX = world.core.x;
+  const routeDistance = world.routeDistance;
+
+  for (let i = 0; i < 18; i++) {
+    step(world, { throttle: 0 });
+  }
+
+  assert.equal(world.runPhase, 'survival');
+  assert.equal(world.core.x, coreX);
+  assert.equal(world.routeDistance, routeDistance);
+  assert.ok(world.enemies.some(enemy => enemy.x < world.core.x));
+  assert.ok(world.enemies.some(enemy => enemy.x > world.core.x));
+});
+
+test('clearing anchor survival resumes the next crawl screen', () => {
+  const world = createWorld(43, {
+    spawnInitialThreats: false,
+    survivalStopInterval: 200,
+    upgradeStopsEnabled: false,
+  });
+  openAllTerrain(world);
+  world.nextSurvivalDistance = 1;
+  step(world, { throttle: 0 });
+  while (world.runPhase !== 'survival') {
+    step(world, { throttle: 0 });
+  }
+  world.enemies = [];
+  world.survivalSpawnRemaining = 0;
+
+  for (let i = 0; i < 12; i++) {
+    step(world, { throttle: 0 });
+  }
+
+  assert.equal(world.runPhase, 'crawl');
+  assert.ok(world.nextSurvivalDistance > 1);
+});
+
+test('solid terrain resists the first bite before opening', () => {
+  const world = createWorld(28, { spawnInitialThreats: false });
+  const solidCell = world.terrain.find(cell => cell.solid && !cell.gold);
+  assert.ok(solidCell);
+  world.players[0].head.x = solidCell.x * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+  world.players[0].head.y = solidCell.y * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+
+  step(world, { throttle: 0 });
+
+  assert.equal(solidCell.solid, true);
+  for (let i = 0; i < 16; i++) {
+    step(world, { throttle: 0 });
+  }
+  assert.equal(solidCell.solid, false);
+});
+
+test('chewing solid terrain slows snake movement to one fifth speed', () => {
+  const openWorld = createWorld(37, { spawnInitialThreats: false });
+  openAllTerrain(openWorld);
+  openWorld.players[0].angle = 0;
+  openWorld.players[0].speed = openWorld.config.snakeSpeed;
+  const openStartX = openWorld.players[0].head.x;
+
+  step(openWorld, { throttle: 1 });
+  const openTravel = openWorld.players[0].head.x - openStartX;
+
+  const blockedWorld = createWorld(37, { spawnInitialThreats: false });
+  openAllTerrain(blockedWorld);
+  blockedWorld.players[0].angle = 0;
+  blockedWorld.players[0].speed = blockedWorld.config.snakeSpeed;
+  const biteX = blockedWorld.players[0].head.x + blockedWorld.players[0].radius;
+  const blockingCell = terrainCellAtPoint(blockedWorld, biteX, blockedWorld.players[0].head.y);
+  assert.ok(blockingCell);
+  blockingCell.solid = true;
+  blockingCell.hardness = 10;
+  const blockedStartX = blockedWorld.players[0].head.x;
+
+  step(blockedWorld, { throttle: 1 });
+  const blockedTravel = blockedWorld.players[0].head.x - blockedStartX;
+
+  assert.ok(openTravel > 0);
+  assert.ok(Math.abs(blockedTravel - openTravel / 5) < 0.001);
+});
+
+test('snake slows before the first full-speed step into a wall', () => {
+  const world = createWorld(38, { spawnInitialThreats: false });
+  openAllTerrain(world);
+  const player = world.players[0];
+  player.angle = 0;
+  player.speed = world.config.snakeSpeed;
+  const openTravel = world.config.snakeSpeed * 0.1;
+  const biteRadius = player.radius + world.config.terrainCellSize * 0.42;
+  const blockingCell = terrainCellAtPoint(world, player.head.x + openTravel + biteRadius * 0.5, player.head.y);
+  assert.ok(blockingCell);
+  blockingCell.solid = true;
+  blockingCell.hardness = 10;
+  const startX = player.head.x;
+
+  step(world, { throttle: 1 });
+
+  assert.ok(player.head.x - startX <= openTravel / 5 + 0.001);
+});
+
+test('forward route starts as a narrow seam that must be widened for the core', () => {
+  const world = createWorld(36, { spawnInitialThreats: false });
+  const head = world.players[0].head;
+  const aheadX = head.x + world.config.terrainCellSize * 2;
+  const aheadCellX = Math.floor(aheadX / world.config.terrainCellSize);
+  const pathY = (world.terrainPath[aheadCellX] ?? 0) * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+  const center = terrainCellAtPoint(world, aheadX, pathY);
+  const upperShoulder = terrainCellAtPoint(world, aheadX, pathY - world.config.terrainCellSize);
+  const lowerShoulder = terrainCellAtPoint(world, aheadX, pathY + world.config.terrainCellSize);
+
+  assert.ok(center);
+  assert.ok(upperShoulder);
+  assert.ok(lowerShoulder);
+  assert.equal(center.solid, false);
+  assert.ok(upperShoulder.solid || lowerShoulder.solid);
+});
+
+test('plain mud does not fill empty body wagons with cargo', () => {
+  const world = createWorld(31, { spawnInitialThreats: false });
+  const solidCell = world.terrain.find(cell => cell.solid && !cell.gold);
+  assert.ok(solidCell);
+  world.players[0].head.x = solidCell.x * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+  world.players[0].head.y = solidCell.y * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+
+  for (let i = 0; i < 8; i++) {
+    step(world, { throttle: 0 });
+  }
+
+  assert.equal(cargoOnPlayer(world.players[0]), 0);
+});
+
+test('gold veins load cargo only after grinding through them', () => {
+  const world = createWorld(33, { spawnInitialThreats: false });
+  const vein = world.terrain.find(cell => cell.solid);
+  assert.ok(vein);
+  vein.gold = 6;
+  world.players[0].head.x = vein.x * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+  world.players[0].head.y = vein.y * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+
+  step(world, { throttle: 0 });
+  assert.equal(cargoOnPlayer(world.players[0]), 0);
+
+  for (let i = 0; i < 28; i++) {
+    step(world, { throttle: 0 });
+  }
+  assert.ok(cargoOnPlayer(world.players[0]) >= 6);
+});
+
+test('loaded body wagons deposit gold when they reach the core', () => {
+  const world = createWorld(32, { spawnInitialThreats: false });
+  const wagon = world.players[0].body[1];
+  wagon.x = world.core.x;
+  wagon.y = world.core.y;
+  wagon.weapon = null;
+  wagon.cargoGold = 2;
+
+  const result = step(world, { throttle: 0 });
+
+  assert.equal(wagon.cargoGold, 0);
+  assert.equal(world.score, 50);
+  assert.ok(result.events.some(event => event.type === 'gold_deposited' && event.amount === 2));
+});
+
+test('smart upgrade stops pause the route and offer three choices', () => {
+  const world = createWorld(34, {
+    spawnInitialThreats: false,
+    upgradeStopsEnabled: true,
+    upgradeStopInterval: 1,
+  });
+
+  const result = step(world, { throttle: 0 });
+  const pausedDistance = world.routeDistance;
+  const pausedCoreX = world.core.x;
+  step(world, { throttle: 1 });
+
+  assert.equal(world.pausedForUpgrade, true);
+  assert.equal(world.upgradeChoices.length, 3);
+  assert.equal(world.routeDistance, pausedDistance);
+  assert.equal(world.core.x, pausedCoreX);
+  assert.ok(result.events.some(event => event.type === 'upgrade_stop'));
+});
+
+test('buying an upgrade spends score, applies the upgrade, and resumes play', () => {
+  const world = createWorld(35, {
+    spawnInitialThreats: false,
+    upgradeStopsEnabled: true,
+    upgradeStopInterval: 1,
+  });
+  world.score = 200;
+  step(world, { throttle: 0 });
+  const choice = world.upgradeChoices.find(candidate => candidate.kind === 'wagonCapacity');
+  assert.ok(choice);
+
+  const result = applyUpgrade(world, choice.id);
+
+  assert.equal(result, true);
+  assert.equal(world.pausedForUpgrade, false);
+  assert.equal(world.upgrades.wagonCapacity, 4);
+  assert.equal(world.score, 200 - choice.cost);
+  assert.equal(world.upgradeChoices.length, 0);
+});
+
+test('core slows down and chews when mud blocks its forward path', () => {
+  const world = createWorld(29, { spawnInitialThreats: false });
+  const sampleX = world.core.x + world.core.radius + world.config.terrainCellSize * 0.35;
+  const blockingCell = terrainCellAtPoint(world, sampleX, world.core.y);
+  assert.ok(blockingCell);
+  blockingCell.solid = true;
+  const expectedOpenDistance = world.config.coreSpeed * 0.1;
+
+  step(world, { throttle: 0 });
+
+  assert.ok(world.routeDistance < expectedOpenDistance * 0.5);
+});
+
+test('ground enemies spawn on an open path toward the core', () => {
+  const world = createWorld(1);
+  const groundEnemies = world.enemies.filter(enemy => enemyMobility(enemy) === 'ground');
+
+  assert.ok(groundEnemies.length > 0);
+  assert.ok(groundEnemies.every(enemy => hasGroundPathToCore(world, enemy.x, enemy.y)));
+});
+
 test('long route does not complete during a normal multi-minute prototype window', () => {
   const world = createWorld(18, { spawnInitialThreats: false });
 
@@ -401,7 +686,7 @@ test('long route does not complete during a normal multi-minute prototype window
   }
 
   assert.ok(world.routeProgress < 1);
-  assert.ok(world.routeDistance > 5000);
+  assert.ok(world.routeDistance > 1000);
 });
 
 test('enemy contact damages the core and emits an event', () => {

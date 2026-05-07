@@ -133,7 +133,7 @@ function findNearestEnemy(origin: BodySegment, enemies: EnemyState[], range: num
 
 export function growBody(player: SnakePlayer) {
   const tail = player.body[player.body.length - 1];
-  player.body.push({ ...tail, weapon: null, hp: 1, maxHp: 1 });
+  player.body.push({ ...tail, weapon: null, cargoGold: 0, hp: 1, maxHp: 1 });
 }
 
 function destroySegment(player: SnakePlayer, segmentIndex: number, events: GameEvent[]) {
@@ -147,7 +147,7 @@ function destroySegment(player: SnakePlayer, segmentIndex: number, events: GameE
 }
 
 export function mountWeapon(player: SnakePlayer, kind: WeaponKind) {
-  const segment = player.body.find(candidate => !candidate.weapon);
+  const segment = player.body.find(candidate => !candidate.weapon && (candidate.cargoGold ?? 0) <= 0);
   if (!segment) return false;
   segment.weapon = { kind, cooldownMs: 0, angle: 0 };
   return true;
@@ -223,7 +223,7 @@ function applySplashDamage(world: World, x: number, y: number, splash: number, d
   }
 }
 
-function chainToNextEnemy(world: World, projectile: ProjectileState, hitEnemy: EnemyState, events: GameEvent[]) {
+function chainToNextEnemy(world: World, projectile: ProjectileState, hitEnemy: EnemyState) {
   const chainsLeft = (projectile.chain ?? 0) - 1;
   if (chainsLeft <= 0) return;
   const chainRange = projectile.chainRange ?? 120;
@@ -301,11 +301,11 @@ export function stepProjectiles(world: World, events: GameEvent[], dtMs: number)
 
         if (enemy.hp <= 0) {
           if (projectile.chain) {
-            chainToNextEnemy(world, projectile, enemy, events);
+            chainToNextEnemy(world, projectile, enemy);
           }
           killEnemy(world, enemy, enemyIndex, events);
         } else if (projectile.chain) {
-          chainToNextEnemy(world, projectile, enemy, events);
+          chainToNextEnemy(world, projectile, enemy);
         }
 
         if (projectile.pierce && projectile.pierce > 1) {
