@@ -9,6 +9,7 @@ import {
   createWorld,
   getObservation,
   getSnapshot,
+  skipUpgrade,
   stepWorld,
 } from '../../src/game/sim/world.ts';
 import { cargoOnPlayer } from '../../src/game/sim/cargo.ts';
@@ -259,6 +260,42 @@ test('friendly projectiles damage enemies and award score on kill', () => {
   assert.equal(world.enemies.length, 0);
   assert.equal(world.score, 40);
   assert.ok(result.events.some(event => event.type === 'enemy_destroyed'));
+});
+
+test('enemy kills award run score but not upgrade gold credits', () => {
+  const world = createWorld(44, { spawnInitialThreats: false });
+  world.projectiles = [{
+    id: 'projectile-test',
+    x: world.core.x + 60,
+    y: world.core.y,
+    vx: 0,
+    vy: 0,
+    radius: 5,
+    damage: 2,
+    friendly: true,
+    color: '#66ff66',
+    lifeMs: 300,
+  }];
+  world.enemies = [{
+    id: 'target-test',
+    kind: 'chaser',
+    x: world.core.x + 60,
+    y: world.core.y,
+    vx: 0,
+    vy: 0,
+    hp: 2,
+    maxHp: 2,
+    radius: 13,
+    speed: 0,
+    fireCooldownMs: 0,
+    slowMs: 0,
+    slowFactor: 1,
+  }];
+
+  step(world, { throttle: 0 });
+
+  assert.equal(world.score, 40);
+  assert.equal(world.goldCredits, 0);
 });
 
 test('shield and fire-speed pickups apply buffs', () => {
@@ -615,7 +652,25 @@ test('loaded body wagons deposit gold when they reach the core', () => {
 
   assert.equal(wagon.cargoGold, 0);
   assert.equal(world.score, 50);
+  assert.equal(world.goldCredits, 50);
   assert.ok(result.events.some(event => event.type === 'gold_deposited' && event.amount === 2));
+});
+
+test('early route guarantees a visible gold vein before the first shop', () => {
+  const world = createWorld(45, {
+    spawnInitialThreats: false,
+    upgradeStopsEnabled: true,
+    upgradeStopInterval: 900,
+  });
+  const player = world.players[0];
+  const nearbyGold = world.terrain.filter(cell => {
+    if (!cell.solid || (cell.gold ?? 0) <= 0) return false;
+    const x = cell.x * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+    const y = cell.y * world.config.terrainCellSize + world.config.terrainCellSize / 2;
+    return x > player.head.x + 100 && x < player.head.x + 280 && Math.abs(y - player.head.y) < world.config.terrainCellSize * 3.5;
+  });
+
+  assert.ok(nearbyGold.length > 0);
 });
 
 test('smart upgrade stops pause the route and offer three choices', () => {
@@ -637,13 +692,14 @@ test('smart upgrade stops pause the route and offer three choices', () => {
   assert.ok(result.events.some(event => event.type === 'upgrade_stop'));
 });
 
-test('buying an upgrade spends score, applies the upgrade, and resumes play', () => {
+test('buying an upgrade spends delivered gold credits, applies the upgrade, and resumes play', () => {
   const world = createWorld(35, {
     spawnInitialThreats: false,
     upgradeStopsEnabled: true,
     upgradeStopInterval: 1,
   });
   world.score = 200;
+  world.goldCredits = 200;
   step(world, { throttle: 0 });
   const choice = world.upgradeChoices.find(candidate => candidate.kind === 'wagonCapacity');
   assert.ok(choice);
@@ -653,8 +709,30 @@ test('buying an upgrade spends score, applies the upgrade, and resumes play', ()
   assert.equal(result, true);
   assert.equal(world.pausedForUpgrade, false);
   assert.equal(world.upgrades.wagonCapacity, 4);
-  assert.equal(world.score, 200 - choice.cost);
+  assert.equal(world.score, 200);
+  assert.equal(world.goldCredits, 200 - choice.cost);
   assert.equal(world.upgradeChoices.length, 0);
+});
+
+test('upgrade chamber can be skipped without buying to avoid a hard lock', () => {
+  const world = createWorld(46, {
+    spawnInitialThreats: false,
+    upgradeStopsEnabled: true,
+    upgradeStopInterval: 20,
+    survivalStopsEnabled: false,
+  });
+  openAllTerrain(world);
+  world.nextUpgradeDistance = 1;
+  step(world, { throttle: 0 });
+  const pausedDistance = world.routeDistance;
+
+  const result = skipUpgrade(world);
+  step(world, { throttle: 1 });
+
+  assert.equal(result, true);
+  assert.equal(world.pausedForUpgrade, false);
+  assert.equal(world.upgradeChoices.length, 0);
+  assert.ok(world.routeDistance > pausedDistance);
 });
 
 test('core slows down and chews when mud blocks its forward path', () => {

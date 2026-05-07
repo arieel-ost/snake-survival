@@ -129,6 +129,27 @@ export function getTerrainPathY(world: World, x: number) {
   return cellCenter(world.config, cellX, pathY).y;
 }
 
+export function seedOpeningGoldVein(world: World) {
+  const player = world.players[0];
+  if (!player) return;
+
+  const targetX = player.head.x + world.config.terrainCellSize * 5;
+  const cellX = pointToCell(world.config, targetX, 0).x;
+  const pathY = world.terrainPath[cellX] ?? Math.floor(terrainRows(world.config) / 2);
+  const offsets = [3, -3, 2, -2, 4, -4];
+
+  for (const offset of offsets) {
+    const y = pathY + offset;
+    if (y < 0 || y >= terrainRows(world.config)) continue;
+    const cell = world.terrain[indexFor(world, cellX, y)];
+    if (!cell) continue;
+    cell.solid = true;
+    cell.hardness = VEIN_HARDNESS;
+    cell.gold = Math.max(cell.gold ?? 0, 5);
+    return;
+  }
+}
+
 export function terrainCellAtPoint(world: World, x: number, y: number) {
   const cell = pointToCell(world.config, x, y);
   return world.terrain[indexFor(world, cell.x, cell.y)] ?? null;

@@ -157,10 +157,11 @@ export type GameEvent =
   | { type: 'enemy_blocked'; enemyId: string; playerId: string }
   | { type: 'terrain_dug'; playerId: string; cells: number }
   | { type: 'gold_loaded'; playerId: string; amount: number }
-  | { type: 'gold_deposited'; playerId: string; amount: number; score: number }
+  | { type: 'gold_deposited'; playerId: string; amount: number; score: number; credits: number }
   | { type: 'survival_start'; wave: number }
   | { type: 'survival_clear'; wave: number }
   | { type: 'upgrade_stop' }
+  | { type: 'upgrade_skipped' }
   | { type: 'upgrade_bought'; kind: UpgradeKind; cost: number };
 
 export type RunPhase = 'crawl' | 'survival';
@@ -189,6 +190,7 @@ export type World = {
   upgrades: UpgradeState;
   director: RunDirector;
   score: number;
+  goldCredits: number;
   routeDistance: number;
   routeProgress: number;
 };
@@ -224,6 +226,7 @@ export type WorldSnapshot = {
   upgrades: UpgradeState;
   director: RunDirector;
   score: number;
+  goldCredits: number;
   routeDistance: number;
   routeProgress: number;
 };

@@ -5,6 +5,7 @@ import type { FormationMode, GameEvent, RunPhase, UpgradeChoice, World } from '.
 export class RunStore {
   phase: 'ready' | 'playing' | 'upgrade' | 'gameover' | 'complete' = 'ready';
   score = 0;
+  goldCredits = 0;
   coreHp = 10;
   coreMaxHp = 10;
   routeProgress = 0;
@@ -43,6 +44,7 @@ export class RunStore {
 
   syncFromWorld(world: World, events: GameEvent[]) {
     this.score = world.score;
+    this.goldCredits = world.goldCredits;
     this.coreHp = world.core.hp;
     this.coreMaxHp = world.core.maxHp;
     this.routeProgress = world.routeProgress;
@@ -94,13 +96,15 @@ export class RunStore {
     } else if (lastEvent?.type === 'gold_loaded') {
       this.latestEvent = `Loaded ${lastEvent.amount} gold`;
     } else if (lastEvent?.type === 'gold_deposited') {
-      this.latestEvent = `Gold delivered +${lastEvent.score}`;
+      this.latestEvent = `Gold delivered +${lastEvent.credits} credits`;
     } else if (lastEvent?.type === 'survival_start') {
       this.latestEvent = `Anchor pulse ${lastEvent.wave}`;
     } else if (lastEvent?.type === 'survival_clear') {
       this.latestEvent = `Anchor cleared ${lastEvent.wave}`;
     } else if (lastEvent?.type === 'upgrade_stop') {
       this.latestEvent = 'Upgrade chamber';
+    } else if (lastEvent?.type === 'upgrade_skipped') {
+      this.latestEvent = 'Core moving again';
     } else if (lastEvent?.type === 'upgrade_bought') {
       this.latestEvent = `${lastEvent.kind} upgraded`;
     }
@@ -119,6 +123,7 @@ export class RunStore {
   reset() {
     this.phase = 'ready';
     this.score = 0;
+    this.goldCredits = 0;
     this.coreHp = 10;
     this.coreMaxHp = 10;
     this.routeProgress = 0;

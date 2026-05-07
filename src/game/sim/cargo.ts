@@ -3,6 +3,7 @@ import type { GameEvent, SnakePlayer, World } from './types.ts';
 
 export const WAGON_CAPACITY = 3;
 export const GOLD_SCORE = 25;
+export const GOLD_CREDIT_VALUE = 25;
 
 export function cargoOnPlayer(player: SnakePlayer) {
   return player.body.reduce((sum, segment) => sum + (segment.cargoGold ?? 0), 0);
@@ -48,7 +49,14 @@ export function resolveCargoDeposits(world: World, events: GameEvent[]) {
 
       segment.cargoGold = 0;
       world.score += cargo * GOLD_SCORE;
-      events.push({ type: 'gold_deposited', playerId: player.id, amount: cargo, score: cargo * GOLD_SCORE });
+      world.goldCredits += cargo * GOLD_CREDIT_VALUE;
+      events.push({
+        type: 'gold_deposited',
+        playerId: player.id,
+        amount: cargo,
+        score: cargo * GOLD_SCORE,
+        credits: cargo * GOLD_CREDIT_VALUE,
+      });
     }
   }
 }

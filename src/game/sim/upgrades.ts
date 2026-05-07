@@ -61,9 +61,9 @@ export function maybeTriggerUpgradeStop(world: World, events: GameEvent[]) {
 
 export function applyUpgradeChoice(world: World, choiceId: string, events: GameEvent[] = []) {
   const choice = world.upgradeChoices.find(candidate => candidate.id === choiceId);
-  if (!choice || world.score < choice.cost) return false;
+  if (!choice || world.goldCredits < choice.cost) return false;
 
-  world.score -= choice.cost;
+  world.goldCredits -= choice.cost;
   if (choice.kind === 'wagonCapacity') {
     world.upgrades.wagonCapacity += 1;
   } else if (choice.kind === 'digRadius') {
@@ -80,5 +80,18 @@ export function applyUpgradeChoice(world: World, choiceId: string, events: GameE
   world.pausedForUpgrade = false;
   world.upgradeChoices = [];
   events.push({ type: 'upgrade_bought', kind: choice.kind, cost: choice.cost });
+  return true;
+}
+
+export function skipUpgradeChoice(world: World, events: GameEvent[] = []) {
+  if (!world.pausedForUpgrade) return false;
+
+  world.pausedForUpgrade = false;
+  world.upgradeChoices = [];
+  world.nextUpgradeDistance = Math.max(
+    world.nextUpgradeDistance,
+    world.routeDistance + world.config.upgradeStopInterval,
+  );
+  events.push({ type: 'upgrade_skipped' });
   return true;
 }

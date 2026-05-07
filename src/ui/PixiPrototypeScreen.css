@@ -56,6 +56,34 @@
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
 }
 
+.objective-strip {
+  min-height: 2.35rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(255, 207, 94, 0.25);
+  border-radius: 6px;
+  background: rgba(26, 31, 20, 0.86);
+  color: #fff4d3;
+}
+
+.objective-strip.survival {
+  border-color: rgba(255, 108, 96, 0.42);
+  background: rgba(34, 18, 20, 0.9);
+}
+
+.objective-strip strong {
+  font-size: 0.92rem;
+}
+
+.objective-strip span {
+  color: #d8c7a7;
+  font-size: 0.84rem;
+  text-align: right;
+}
+
 .pixi-canvas {
   display: block;
   width: 100%;
@@ -216,7 +244,7 @@
 
 .upgrade-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.55rem;
 }
 
@@ -258,6 +286,16 @@
   line-height: 1.35;
 }
 
+.continue-card {
+  border-color: rgba(174, 211, 216, 0.25);
+  background: rgba(19, 33, 36, 0.9);
+  color: #e9f7f7;
+}
+
+.continue-card strong {
+  color: #8ce9ee;
+}
+
 .pixi-controls {
   margin-top: 0.7rem;
   font-size: 0.9rem;
@@ -284,5 +322,14 @@
 
   .upgrade-options {
     grid-template-columns: 1fr;
+  }
+
+  .objective-strip {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .objective-strip span {
+    text-align: left;
   }
 }

@@ -3,8 +3,8 @@ import { resolveEnemyBodyBlocks, resolveCoreHits, resolvePickups, stepEnemyWeapo
 import { resolveCargoDeposits } from './cargo.ts';
 import { makeEnemy, stepDirector } from './director.ts';
 import { stepBuffs, stepCore, stepEnemies, stepPlayers } from './movement.ts';
-import { generateTerrain, getTerrainPathY, openTerrainDisc, tickTerrain } from './terrain.ts';
-import { applyUpgradeChoice, maybeTriggerUpgradeStop } from './upgrades.ts';
+import { generateTerrain, getTerrainPathY, openTerrainDisc, seedOpeningGoldVein, tickTerrain } from './terrain.ts';
+import { applyUpgradeChoice, maybeTriggerUpgradeStop, skipUpgradeChoice } from './upgrades.ts';
 import type {
   AgentObservation,
   BodySegment,
@@ -207,9 +207,12 @@ export function createWorld(seed: number, configOverrides: Partial<WorldConfig> 
       spawnSerial: 0,
     },
     score: 0,
+    goldCredits: 0,
     routeDistance: 0,
     routeProgress: 0,
   };
+
+  seedOpeningGoldVein(world);
 
   if (config.spawnInitialThreats) {
     addOpeningEnemy(world);
@@ -260,6 +263,10 @@ export function applyUpgrade(world: World, choiceId: string) {
   return applyUpgradeChoice(world, choiceId);
 }
 
+export function skipUpgrade(world: World) {
+  return skipUpgradeChoice(world);
+}
+
 export function getSnapshot(world: World): WorldSnapshot {
   return {
     version: 1,
@@ -286,6 +293,7 @@ export function getSnapshot(world: World): WorldSnapshot {
     upgrades: { ...world.upgrades },
     director: { ...world.director },
     score: world.score,
+    goldCredits: world.goldCredits,
     routeDistance: world.routeDistance,
     routeProgress: world.routeProgress,
   };
@@ -315,6 +323,7 @@ export function applySnapshot(world: World, snapshot: WorldSnapshot) {
   world.upgrades = { ...snapshot.upgrades };
   world.director = { ...snapshot.director };
   world.score = snapshot.score;
+  world.goldCredits = snapshot.goldCredits;
   world.routeDistance = snapshot.routeDistance;
   world.routeProgress = snapshot.routeProgress;
 }
